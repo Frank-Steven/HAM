@@ -57,7 +57,7 @@ hello = (w) =>
 ```ham3
 readHello: World(Running) -> World(Running)
 readHello = (w) =>
-  let @{ line, next @ w } = readLine(w) in
+  let @{ line, w @ next } = readLine(w) in
   w |> print("Hello " + line)
 ```
 
@@ -160,10 +160,10 @@ ejectCard: (s: ATMState, HasCard(s)) -> World(s) -> World(Ready)
 atm: World(Ready) -> World(Ready)
 atm = (d0) =>
   let { d1 = insertCard(d0) } in
-  let @{ pin, next @ d2 } = getPIN(d1) in
+  let @{ pin, d2 @ next } = getPIN(d1) in
   d2 |> checkPIN(pin) |> (
     (@Correct(d3)) =>
-      let @{ amount, next @ d4 } = getAmount(d3) in
+      let @{ amount, d4 @ next } = getAmount(d3) in
         d4 |> dispense(amount) |> ejectCard(Session, {})
     <| (@Incorrect(d3)) => d3 |> ejectCard(CardInserted, {})
   )
