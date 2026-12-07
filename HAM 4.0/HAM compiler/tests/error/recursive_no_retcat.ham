@@ -1,0 +1,5 @@
+// 错误用例：递归函数缺少 -> 返回值标注，seed 不做返回类型推断
+{ os } = import("os")
+f <- (n: Int) => if (n <= 1) 1 else n * f(n - 1)
+os = os.random
+main = os.output(f(os.value))

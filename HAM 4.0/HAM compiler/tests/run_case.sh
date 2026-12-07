@@ -3,7 +3,8 @@
 # 用法: run_case.sh <hamc 路径> <eval|ast|tokens|error> <用例.ham> <golden 文件>
 #
 # - eval/ast/tokens: 期望退出码为 0，stdout 与 golden 完全一致
-# - error:           期望退出码非 0，stderr 包含 golden 中的每一行（子串匹配）
+# - error:           --eval 与 --emit=- 各跑一遍，至少一个非零退出，
+#                    且某一模式的输出包含 golden 中的每一行（子串匹配）
 set -u
 
 HAMC="$1"; MODE="$2"; CASE="$3"; GOLDEN="$4"
@@ -58,19 +59,24 @@ case "$MODE" in
     fi
     ;;
   error)
-    out=$("$HAMC" "$CASE" --eval 2>&1)
-    code=$?
-    if [ "$code" -eq 0 ]; then
+    # 两种模式各跑一遍：至少一个非零退出，且期望内容出现在某一模式的输出中
+    # （部分类型错误只在建图时发生；部分深度递归在 eval 下会栈溢出）
+    out_eval=$("$HAMC" "$CASE" --eval 2>&1)
+    code_eval=$?
+    out_emit=$("$HAMC" "$CASE" --emit=- 2>&1)
+    code_emit=$?
+    if [ "$code_eval" -eq 0 ] && [ "$code_emit" -eq 0 ]; then
       echo "FAIL(本应报错却成功): $CASE"
-      echo "$out"
+      echo "$out_eval"
       exit 1
     fi
     while IFS= read -r line; do
       [ -z "$line" ] && continue
-      if ! grep -qF "$line" <<<"$out"; then
+      if ! grep -qF "$line" <<<"$out_eval" && ! grep -qF "$line" <<<"$out_emit"; then
         echo "FAIL(错误信息不含期望内容): $CASE"
         echo "期望包含: $line"
-        echo "实际输出: $out"
+        echo "实际输出(--eval): $out_eval"
+        echo "实际输出(--emit): $out_emit"
         exit 1
       fi
     done < "$GOLDEN"

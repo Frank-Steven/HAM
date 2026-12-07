@@ -29,6 +29,7 @@ enum class Native {
   Import,
   OsOutput,
   OsInput,
+  OsInputInt,
   OsRandom,
 };
 

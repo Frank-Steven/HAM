@@ -5,6 +5,7 @@
 #include "value.hpp"
 
 #include <iosfwd>
+#include <map>
 #include <unordered_map>
 #include <vector>
 
@@ -74,6 +75,20 @@ private:
   std::string condToI1(const V& v, std::size_t line, std::size_t col);
   V branchIf(const ast::If& node, const std::string& condName, const EnvPtr& env);
 
+  // 闭包 → LLVM 函数：符号实参调用时按类型签名单态化编译，
+  // 编译前注册 (lambda, 签名) → 函数名，编译中条目被命中即递归回边
+  V compileOrCall(const FuncV& f, std::vector<V>& args, std::size_t line,
+                  std::size_t col);
+  // 范畴 → IR 类型（仅标量；组合/函数范畴报 seed 不支持）
+  IrTy catToTy(const CatPtr& c, std::size_t line, std::size_t col);
+
+  struct CompiledFn {
+    std::string name;
+    IrTy retTy;
+    std::vector<IrTy> paramTys;
+    bool retKnown; // false = 无 -> 标注，发生递归调用时必须报错
+  };
+
   [[noreturn]] void failAt(std::size_t line, std::size_t col,
                            const std::string& msg) const;
 
@@ -81,6 +96,9 @@ private:
   EnvPtr compileEnv_;
   // 惰性声明表：键名 -> 声明栈（后者覆写前者），求值时弹出
   std::unordered_map<std::string, std::vector<const ast::Decl*>> lazyDecls_;
+  // 已编译（含编译中）的函数：(lambda, 参数类型签名) -> LLVM 函数
+  std::map<std::pair<const ast::Lambda*, std::string>, CompiledFn> compiled_;
+  int fnCounter_ = 0;
 };
 
 void printValue(const V& v, std::ostream& os);

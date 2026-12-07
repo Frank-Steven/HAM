@@ -11,6 +11,6 @@ declare i32 @printf(ptr, ...)
 
 define i32 @main() {
 entry:
-  call i32 (ptr, ...) @printf(ptr @.fmt.s, ptr @.str.5)
+  %0 = call i32 (ptr, ...) @printf(ptr @.fmt.s, ptr @.str.5)
   ret i32 0
 }

@@ -23,6 +23,6 @@ else1:
   br label %merge2
 merge2:
   %3 = phi ptr [ @.str.0, %then0 ], [ @.str.1, %else1 ]
-  call i32 (ptr, ...) @printf(ptr @.fmt.s, ptr %3)
+  %4 = call i32 (ptr, ...) @printf(ptr @.fmt.s, ptr %3)
   ret i32 0
 }

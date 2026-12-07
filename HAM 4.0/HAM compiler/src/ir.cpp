@@ -15,20 +15,30 @@ const char* irTyName(IrTy ty) {
   return "?";
 }
 
-IrBuilder::IrBuilder() { blocks_.push_back(Block{"entry", {}, false}); }
-
-std::string IrBuilder::fresh() { return "%" + std::to_string(counter_++); }
-
-std::string IrBuilder::freshLabel(const std::string& hint) {
-  return hint + std::to_string(labelCounter_++);
+IrBuilder::IrBuilder() {
+  funcs_.push_back(FuncCtx{"main", {}, IrTy::I64, {}, 0, 0, true});
+  funcs_[0].blocks.push_back(Block{"entry", {}, false});
+  ctxStack_.push_back(0);
 }
 
-const std::string& IrBuilder::curLabel() const { return blocks_.back().label; }
+IrBuilder::FuncCtx& IrBuilder::cur() { return funcs_[ctxStack_.back()]; }
 
-bool IrBuilder::curTerminated() const { return blocks_.back().terminated; }
+const IrBuilder::FuncCtx& IrBuilder::cur() const {
+  return funcs_[ctxStack_.back()];
+}
+
+std::string IrBuilder::fresh() { return "%" + std::to_string(cur().counter++); }
+
+std::string IrBuilder::freshLabel(const std::string& hint) {
+  return hint + std::to_string(cur().labelCounter++);
+}
+
+const std::string& IrBuilder::curLabel() const { return cur().blocks.back().label; }
+
+bool IrBuilder::curTerminated() const { return cur().blocks.back().terminated; }
 
 void IrBuilder::emit(const std::string& line) {
-  blocks_.back().lines.push_back("  " + line);
+  cur().blocks.back().lines.push_back("  " + line);
 }
 
 std::string IrBuilder::emitValue(const std::string& rhs) {
@@ -38,13 +48,27 @@ std::string IrBuilder::emitValue(const std::string& rhs) {
 }
 
 void IrBuilder::beginBlock(const std::string& label) {
-  blocks_.push_back(Block{label, {}, false});
+  cur().blocks.push_back(Block{label, {}, false});
 }
 
 void IrBuilder::br(const std::string& label) {
   emit("br label %" + label);
-  blocks_.back().terminated = true;
+  cur().blocks.back().terminated = true;
 }
+
+void IrBuilder::beginFunction(
+    const std::string& name, std::vector<std::pair<IrTy, std::string>> params) {
+  funcs_.push_back(FuncCtx{name, std::move(params), IrTy::I64, {}, 0, 0, false});
+  funcs_.back().blocks.push_back(Block{"entry", {}, false});
+  ctxStack_.push_back(funcs_.size() - 1);
+}
+
+void IrBuilder::ret(IrTy ty, const std::string& value) {
+  emit("ret " + std::string(irTyName(ty)) + " " + value);
+  cur().blocks.back().terminated = true;
+}
+
+void IrBuilder::endFunction(IrTy retTy) { cur().retTy = retTy; ctxStack_.pop_back(); }
 
 // IR 字符串字面量转义：\22=" \5C=\ \0A=\n，其余非可见字符 \XX
 static std::string escapeIrString(const std::string& s) {
@@ -85,14 +109,28 @@ void IrBuilder::needPrintf() {
   globals_.push_back("@.fmt.d32 = private unnamed_addr constant [3 x i8] c\"%d\\00\"");
 }
 
+void IrBuilder::ensureScanfDecl() {
+  if (hasScanf_ || hasScanfInt_) return; // 已声明过
+  decls_.push_back("declare i32 @scanf(ptr, ...)");
+}
+
 void IrBuilder::needScanf() {
   if (hasScanf_) return;
+  ensureScanfDecl();
   hasScanf_ = true;
-  decls_.push_back("declare i32 @scanf(ptr, ...)");
   // %255[^\n]：读一行（不含换行）
   globals_.push_back("@.scanf.fmt = private unnamed_addr constant [9 x i8] "
                      "c\"%255[^\\0A]\\00\"");
   globals_.push_back("@inbuf = global [256 x i8] zeroinitializer");
+}
+
+void IrBuilder::needScanfInt() {
+  if (hasScanfInt_) return;
+  ensureScanfDecl();
+  hasScanfInt_ = true;
+  globals_.push_back("@.scanf.fmt.d = private unnamed_addr constant [5 x i8] "
+                     "c\"%lld\\00\"");
+  globals_.push_back("@inbuf.d = global i64 0");
 }
 
 void IrBuilder::needRand() {
@@ -109,18 +147,45 @@ std::string IrBuilder::build() {
   for (const auto& g : globals_) out += g + "\n";
   if (!globals_.empty()) out += "\n";
 
-  // 收尾：未终结的块补 ret
-  if (!blocks_.back().terminated) {
-    blocks_.back().lines.push_back("  ret i32 0");
-    blocks_.back().terminated = true;
-  }
+  std::size_t mainIdx = 0;
+  auto emitFn = [&](std::size_t idx) {
+    FuncCtx& f = funcs_[idx];
+    // 收尾：未终结的块补 ret
+    if (!f.blocks.back().terminated) {
+      if (f.isMain)
+        f.blocks.back().lines.push_back("  ret i32 0");
+      else
+        f.blocks.back().lines.push_back("  ret " +
+                                        std::string(irTyName(f.retTy)) +
+                                        " zeroinitializer");
+      f.blocks.back().terminated = true;
+    }
+    if (f.isMain) {
+      out += "define i32 @main() {\n";
+    } else {
+      out += "define " + std::string(irTyName(f.retTy)) + " @" + f.name + "(";
+      for (std::size_t i = 0; i < f.params.size(); ++i) {
+        if (i) out += ", ";
+        out += std::string(irTyName(f.params[i].first)) + " " + f.params[i].second;
+      }
+      out += ") {\n";
+    }
+    for (const auto& b : f.blocks) {
+      out += b.label + ":\n";
+      for (const auto& l : b.lines) out += l + "\n";
+    }
+    out += "}\n";
+  };
 
-  out += "define i32 @main() {\n";
-  for (const auto& b : blocks_) {
-    out += b.label + ":\n";
-    for (const auto& l : b.lines) out += l + "\n";
+  bool first = true;
+  for (std::size_t i = 0; i < funcs_.size(); ++i) {
+    if (funcs_[i].isMain) { mainIdx = i; continue; }
+    if (!first) out += "\n";
+    first = false;
+    emitFn(i);
   }
-  out += "}\n";
+  if (!first) out += "\n";
+  emitFn(mainIdx);
   return out;
 }
 

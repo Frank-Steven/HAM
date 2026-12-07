@@ -1,0 +1,5 @@
+// 运行 golden：os.inputInt 读入整数，编译期递归函数输出其阶乘
+{ os } = import("os")
+fact <- (n: Int) -> Int => if (n <= 1) 1 else n * fact(n - 1)
+os = os.inputInt
+main = os.output(fact(os.value))

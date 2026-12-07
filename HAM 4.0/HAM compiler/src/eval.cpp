@@ -51,6 +51,7 @@ const char* nativeName(Native n) {
   case Native::Import: return "import";
   case Native::OsOutput: return "os.output";
   case Native::OsInput: return "os.input";
+  case Native::OsInputInt: return "os.inputInt";
   case Native::OsRandom: return "os.random";
   }
   return "<native>";
@@ -220,7 +221,9 @@ V Evaluator::eval(const ast::Expr& e, const EnvPtr& env) {
             FuncV copy = *fv;
             copy.capture = obj;
             // 零参神谕与值等价（HAM：值和零参函数可以互相转化）：投影即调用
-            if (copy.native == Native::OsInput || copy.native == Native::OsRandom)
+            if (copy.native == Native::OsInput ||
+                copy.native == Native::OsInputInt ||
+                copy.native == Native::OsRandom)
               return callValue(makeVal(std::move(copy)), {}, e.line, e.col);
             return makeVal(std::move(copy));
           }
@@ -573,6 +576,14 @@ V Evaluator::callValue(const V& fn, std::vector<V> args, std::size_t line,
                           std::to_string(lam->params.size()) + "，实际 " +
                           std::to_string(args.size()) + "）");
 
+  // 编译模式 + 符号实参：把闭包编译为 LLVM 函数（单态化，按类型签名缓存）
+  if (ir_) {
+    bool symbolic = false;
+    for (auto& a : args)
+      if (std::holds_alternative<IrRef>(a->v)) symbolic = true;
+    if (symbolic) return compileOrCall(*f, args, line, col);
+  }
+
   auto child = std::make_shared<Env>();
   child->parent = f->env;
   for (std::size_t i = 0; i < lam->params.size(); ++i) {
@@ -772,12 +783,27 @@ V Evaluator::callNative(const FuncV& f, std::vector<V>& args, std::size_t line,
     V val;
     if (ir_) {
       ir_->needScanf();
-      ir_->emit("call i32 (ptr, ...) @scanf(ptr @.scanf.fmt, ptr @inbuf)");
+      ir_->emitValue("call i32 (ptr, ...) @scanf(ptr @.scanf.fmt, ptr @inbuf)");
       val = makeVal(IrRef{"@inbuf", IrTy::Ptr});
     } else {
       std::string s;
       std::getline(std::cin, s);
       val = strVal(std::move(s));
+    }
+    return advanceToken(f, std::move(val), line, col);
+  }
+  case Native::OsInputInt: {
+    need(0);
+    V val;
+    if (ir_) {
+      ir_->needScanfInt();
+      ir_->emitValue(
+          "call i32 (ptr, ...) @scanf(ptr @.scanf.fmt.d, ptr @inbuf.d)");
+      val = makeVal(IrRef{ir_->emitValue("load i64, ptr @inbuf.d"), IrTy::I64});
+    } else {
+      long long x = 0;
+      std::cin >> x;
+      val = intVal(x);
     }
     return advanceToken(f, std::move(val), line, col);
   }
@@ -845,6 +871,7 @@ V Evaluator::osComb() {
   CombV os;
   os.items = {{"output", nativeFn(Native::OsOutput)},
               {"input", nativeFn(Native::OsInput)},
+              {"inputInt", nativeFn(Native::OsInputInt)},
               {"random", nativeFn(Native::OsRandom)},
               {"value", emptyVal()}};
   return makeVal(std::move(os));
@@ -1029,12 +1056,120 @@ V Evaluator::branchIf(const ast::If& node, const std::string& condName,
                        x.ty});
 }
 
+IrTy Evaluator::catToTy(const CatPtr& c, std::size_t line, std::size_t col) {
+  if (auto* b = std::get_if<CatV::Builtin>(&c->v)) {
+    if (b->name == "Int") return IrTy::I64;
+    if (b->name == "Float") return IrTy::Double;
+    if (b->name == "Bool") return IrTy::I1;
+    if (b->name == "Char") return IrTy::I8;
+    if (b->name == "String") return IrTy::Ptr;
+  }
+  failAt(line, col,
+         "seed: 函数编译只支持标量范畴标注（Int/Float/Bool/Char/String）");
+}
+
+V Evaluator::compileOrCall(const FuncV& f, std::vector<V>& args, std::size_t line,
+                           std::size_t col) {
+  const ast::Lambda* lam = f.lambda;
+
+  // 单态化签名 = 实参的 IR 类型序列（常量实参同样提升为形参）
+  std::vector<Opnd> opnds;
+  std::string sig;
+  for (auto& a : args) {
+    Opnd o = toOpnd(a, line, col);
+    sig += irTyName(o.ty);
+    sig += ';';
+    opnds.push_back(std::move(o));
+  }
+  auto key = std::make_pair(lam, sig);
+
+  auto emitCall = [&](const CompiledFn& cf) -> V {
+    std::string callArgs;
+    for (std::size_t i = 0; i < opnds.size(); ++i) {
+      if (i) callArgs += ", ";
+      Opnd o = promote(opnds[i], cf.paramTys[i]);
+      callArgs += std::string(irTyName(cf.paramTys[i])) + " " + o.text;
+    }
+    std::string r = ir_->emitValue("call " + std::string(irTyName(cf.retTy)) + " @" +
+                                   cf.name + "(" + callArgs + ")");
+    return makeVal(IrRef{r, cf.retTy});
+  };
+
+  auto it = compiled_.find(key);
+  if (it != compiled_.end()) {
+    if (!it->second.retKnown)
+      failAt(line, col,
+             "type error: 递归函数需要 -> 返回值类型标注（seed 不做返回类型推断）");
+    return emitCall(it->second); // 已编译，或编译中 = 递归回边
+  }
+
+  // 返回类型：优先 -> 标注；无标注则取函数体类型（但函数体不可发生递归调用）
+  IrTy retTy = IrTy::I64;
+  bool retKnown = false;
+  if (lam->retCat) {
+    retTy = catToTy(evalCat(*lam->retCat, f.env), line, col);
+    retKnown = true;
+  }
+
+  std::string name = "ham_" + std::to_string(fnCounter_++);
+  std::vector<IrTy> paramTys;
+  for (auto& o : opnds) paramTys.push_back(o.ty);
+  // 先注册再编译函数体：体内对同一 (lambda, 签名) 的调用命中上表，发射递归 call
+  compiled_.emplace(key, CompiledFn{name, retTy, paramTys, retKnown});
+
+  std::vector<std::pair<IrTy, std::string>> params;
+  for (std::size_t i = 0; i < lam->params.size(); ++i)
+    params.emplace_back(paramTys[i], "%" + lam->params[i].name);
+  ir_->beginFunction(name, std::move(params));
+
+  auto child = std::make_shared<Env>();
+  child->parent = f.env;
+  for (std::size_t i = 0; i < lam->params.size(); ++i) {
+    const ast::Param& p = lam->params[i];
+    if (!p.keys.empty())
+      failAt(line, col, "seed: 解构参数不支持编译为 LLVM 函数");
+    if (p.category) {
+      CatPtr cat = tryEvalCat(*p.category, child);
+      if (cat) {
+        auto* b = std::get_if<CatV::Builtin>(&cat->v);
+        bool unconstrained = b && (b->name == "Anything" || b->name == "Any" ||
+                                   b->name == "Something" || b->name == "Sth");
+        if (!unconstrained) {
+          IrTy dt = catToTy(cat, line, col);
+          if (dt != paramTys[i] &&
+              !(dt == IrTy::Double && paramTys[i] == IrTy::I64))
+            failAt(line, col,
+                   "type error: 实参类型与形参范畴不符（参数 " + p.name + "）");
+        }
+      }
+    }
+    child->define(p.name, makeVal(IrRef{"%" + p.name, paramTys[i]}));
+  }
+
+  V body = eval(*lam->body, child);
+  Opnd res = toOpnd(body, line, col);
+
+  CompiledFn& cf = compiled_.at(key);
+  if (!cf.retKnown) {
+    cf.retTy = res.ty;
+    cf.retKnown = true;
+  } else {
+    res = promote(res, cf.retTy);
+    if (res.ty != cf.retTy)
+      failAt(line, col, "type error: 函数体类型与 -> 返回值标注不符");
+  }
+  ir_->ret(cf.retTy, res.text);
+  ir_->endFunction(cf.retTy);
+  return emitCall(cf);
+}
+
 void Evaluator::emitPrint(const V& v, std::size_t line, std::size_t col) {
   ir_->needPrintf();
   auto call = [&](const std::string& fmtGlobal, const std::string& ty,
                   const std::string& val) {
-    ir_->emit("call i32 (ptr, ...) @printf(ptr " + fmtGlobal + ", " + ty + " " +
-              val + ")");
+    // 占用一个 SSA 号：无名调用会挤占隐式编号，导致其后的 %N 编号错位
+    ir_->emitValue("call i32 (ptr, ...) @printf(ptr " + fmtGlobal + ", " + ty +
+                   " " + val + ")");
   };
   if (auto* s = std::get_if<std::string>(&v->v)) {
     call("@.fmt.s", "ptr", ir_->addGlobalString(*s));
