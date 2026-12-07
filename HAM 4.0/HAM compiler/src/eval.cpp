@@ -40,6 +40,27 @@ struct EvalStats {
 };
 EvalStats g_stats;
 
+// 最近求值位置的环形缓冲：深度护栏触发时转储，定位无限互递归环路
+struct TraceRing {
+  static constexpr size_t N = 24;
+  std::size_t lines[N] = {};
+  std::size_t cols[N] = {};
+  size_t pos = 0;
+  void push(std::size_t l, std::size_t c) {
+    lines[pos] = l;
+    cols[pos] = c;
+    pos = (pos + 1) % N;
+  }
+  void dump() const {
+    std::cerr << "[eval-trace] 最近求值位置（旧→新）:\n";
+    for (size_t k = 0; k < N; ++k) {
+      size_t i = (pos + k) % N;
+      if (lines[i]) std::cerr << "  L" << lines[i] << ":" << cols[i] << "\n";
+    }
+  }
+};
+TraceRing g_trace;
+
 bool isNum(const V& v) {
   return std::holds_alternative<long long>(v->v) ||
          std::holds_alternative<double>(v->v);
@@ -170,9 +191,11 @@ V Evaluator::evalProgram(const ast::Program& prog) {
 
 V Evaluator::eval(const ast::Expr& e, const EnvPtr& env) {
   g_stats.step();
+  if (g_stats.on) g_trace.push(e.line, e.col);
   // 深度护栏：无限递归（如 {} 沿递归扫描器传播）转为可诊断错误而非 bus error
   if (++evalDepth_ > 1000000) {
     --evalDepth_;
+    g_trace.dump();
     failAt(e.line, e.col, "eval: 递归深度超限（疑似 {} 传播导致的无限递归）");
   }
   struct DepthGuard {

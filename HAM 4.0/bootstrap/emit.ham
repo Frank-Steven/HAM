@@ -289,12 +289,27 @@ descTysText <- (tys, i, acc) =>
   else if (i >= Array.length(tys)) acc
   else descTysText(tys, i + 1, (if (acc == "") "" else acc + ",") + descText(tys[i]))
 
-descText <- d =>
-  if (d == "") "?"
+// 描述符文本有深度上限：常量组合（如 st，内含全部声明 AST）的
+// vElemTy 树极大，sig 只需浅层形状，超深截断为 "·"
+descTextD <- (d, fuel) =>
+  if (fuel <= 0) "·"
+  else if (d == "") "?"
   else if (isDescComb(d))
-    (if (d.t == "harr") "A(" + descText(d.elem) + ")"
-     else "C(" + descTysText(d.tys, 0, "") + ")")
+    (if (d.t == "harr") "A(" + descTextD(d.elem, fuel - 1) + ")"
+     else "C(" + descTysTextD(d.tys, 0, "", fuel - 1) + ")")
   else d
+
+descTysTextD <- (tys, i, acc, fuel) =>
+  if (Array.length(tys) == {}) acc
+  else if (i >= Array.length(tys)) acc
+  else descTysTextD(tys, i + 1, (if (acc == "") "" else acc + ",") + descTextD(tys[i], fuel), fuel)
+
+descText = d => descTextD(d, 4)
+
+descTysText <- (tys, i, acc) =>
+  if (Array.length(tys) == {}) acc
+  else if (i >= Array.length(tys)) acc
+  else descTysText(tys, i + 1, (if (acc == "") "" else acc + ",") + descText(tys[i]))
 
 // 按描述符从 %HamValue 拆箱：标量走 unboxFromHv；嵌套恢复 harr/hcomb 的键表语义
 unboxDesc = (st, hv, d) =>
@@ -547,16 +562,21 @@ arrayConcatV = (st, a, b) =>
     v = harrV(r.name, "", if (descEq(a.elem, b.elem)) a.elem else "") }
 
 // 元素类型描述符：统一则记录（标量为 LLVM 类型字符串，容器为嵌套组合），异构或不可装箱则 "" 未知
-vElemTy = v =>
-  if (v.tag == "opnd") v.ty
+// 常量组合的树展开带燃料上限（st 内含全部声明 AST，全展开代价不可承受）；
+// 超深字段归 "" 未知——投影拆箱只依赖浅层形状
+vElemTyD <- (v, fuel) =>
+  if (fuel <= 0) ""
+  else if (v.tag == "opnd") v.ty
   else if (v.tag == "charc") "i8"
   else if ((v.tag == "strc") || (v.tag == "hstr")) "hstr"
   else if (v.tag == "harr") { t = "harr", elem = v.elem }
   else if (v.tag == "hcomb") { t = "hcomb", keys = v.keys, tys = v.tys }
   else if (v.tag == "comb")
     { t = "hcomb", keys = Array.map(v.items, it => it.key),
-      tys = Array.map(v.items, it => vElemTy(it.value)) }
+      tys = Array.map(v.items, it => vElemTyD(it.value, fuel - 1)) }
   else ""
+
+vElemTy = v => vElemTyD(v, 6)
 
 // "?" 初始哨兵；类型不一致归 "" 未知
 elemUnify = (cur, v) =>
