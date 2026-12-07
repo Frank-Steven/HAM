@@ -152,11 +152,26 @@ export {
 
 ## 标准库
 
-ham3 的标准库是一个特殊的模块。每个模块都会自动导入它的值和实例，绑定名统一叫 `std`。
+标准库分核心和可选模块两部分。
 
-`Int`、`String`、`List`、`Maybe`、`Eq`、`Show`、`True`、`False` 等直接可用，`Eq(Int)`、`Eq(String)` 等实现也已经在实例表里。
+核心部分自动导入。`Int`、`String`、`List`、`Maybe`、`Eq`、`Show`、`True`、`False` 这些直接可用，`Eq(Int)`、`Eq(String)` 等实现也已经在实例表里。核心的名字也绑定在 `std` 上，想限定访问时写 `std.mapList`、`std.Bool`。
 
-想限定访问时写 `std.mapList`、`std.Bool`。标准库模块的名字未知，无法手动 `import`，对外只保证 `std` 这个绑定。
+其余的模块按需引入：
+
+```ham3
+M = import("std/map")
+importImpl "std/map"
+```
+
+`import("std/map")` 返回模块导出的组合：`M.Map` 是类型，`M.insert` 是函数。也可以只接需要的名字：
+
+```ham3
+@{ Map, insert } = import("std/map")
+```
+
+`importImpl` 把模块的实现加进当前模块的实例表。和普通模块一样，实现不会自动跟着 `import` 走；实现挂在独特类型上时，要先引入模块，再 `importImpl`。
+
+`std/` 前缀只留给标准库。用户模块路径不能以 `std/` 开头，项目 `root`、`lib` 里的 `std/...` 不参与解析，写了就报错。标准库的 `std/...` 只从内置 std 根找。
 
 ## 项目清单
 

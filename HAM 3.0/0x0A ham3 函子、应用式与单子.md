@@ -200,7 +200,7 @@ ap(Some(`_ * 2`), None)    // None
 
 ## Monad
 
-有了 `map` 和 `ap`，可以处理一个已经在窗口里的值。如果下一步的计算依赖上一步的结果，就可以用 `Monad`。`Monad` 把“先算出一个容器，再根据里面的值算出下一个容器”串起来：
+有了 `map` 和 `ap`，可以处理一个已经在容器里的值。如果下一步的计算依赖上一步的结果，就可以用 `Monad`。`Monad` 把“先算出一个容器，再根据里面的值算出下一个容器”串起来：
 
 ```ham3
 Monad = interface (M: Type -> Type | Applicative(M)) => {
@@ -240,19 +240,29 @@ Monad(Maybe) = impl { flatMap = flatMapMaybe }
 Monad((A: Type) => Result(A, E)) = impl <E: Type> { flatMap = flatMapResult }
 ```
 
-`Vect` 没有 `Monad`，因为 `flatMap` 会让结果长度变成 `n * m`，不再是 `Vect(n)`。`Vect` 只到 `Functor` 和 `Applicative`。
+ham3 标准库没有给 `Vect` 实现 `Monad`。按 `List` 直觉，每个元素展开成一个新的 `Vect` 后拼接，长度会变成 `n * m`。如果强行给固定长度的 `Vect` 写 `Monad`，只能取对角线，即把 `Vect(n, Vect(n, A))` 的对角线取出来。这不是标准库想默认提供的语义。下面是一个自己实现的对角 `Monad`：
+
+```ham3
+tailVect: <A: Type, n: Nat>(Vect(S(n), A)) -> Vect(n, A)
+tailVect = (@Cons(_, cdr)) => cdr
+
+diagonal: <A: Type, n: Nat>(Vect(n, Vect(n, A))) -> Vect(n, A)
+diagonal <- <A: Type, n: Nat>(
+  (@Nil) => Nil
+  <| (@Cons(@Cons(x, _), rows)) =>
+    Cons(x, diagonal(mapVect((row) => tailVect(row), rows)))
+)
+
+flatMapVect: <A: Type, B: Type, n: Nat>((A) -> Vect(n, B), Vect(n, A)) -> Vect(n, B)
+flatMapVect = (f, xs) => diagonal(mapVect(f, xs))
+
+Monad((A: Type) => Vect(n, A)) = impl <n: Nat> { flatMap = flatMapVect }
+
+flatMap((x) => replicate(3, x + 1), Cons(1, Cons(2, Cons(3, Nil)))) // Cons(2, Cons(3, Cons(4, Nil)))
+```
 
 ```ham3
 flatMap((x) => Some(x + 1), Some(1)) // Some(2)
 flatMap((x) => if x > 0 then Some(x) else None, Some(1))  // Some(1)
 flatMap((x) => if x > 0 then Some(x) else None, Some(-1)) // None
 ```
-
-## 实例表
-
-| 类型构造器     | Functor | Applicative | Monad | Zip |
-| -------------- | ------- | ----------- | ----- | --- |
-| `List`         | ✓       | ✓           | ✓     | ✓   |
-| `Maybe`        | ✓       | ✓           | ✓     | —   |
-| `Vect(n)`      | ✓       | ✓           | —     | ✓   |
-| `Result(A, E)` | ✓       | ✓           | ✓     | —   |

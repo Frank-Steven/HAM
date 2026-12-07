@@ -1,0 +1,569 @@
+# 0xFE ham3 标准库 API
+
+这是速查，不是教程。核心部分自动导入，绑定名是 `std`；想限定访问就写 `std.mapList`、`std.Bool`。集合和容器在可选模块里，按需 `import("std/...")`。各章的例子里为了短，可能直接写 `length`、`head`、`append`、`tail`；标准库以本附录的接口名为准。
+
+## 基础类型
+
+```ham3
+Unit
+Void = choice {}
+Bool = newtype choice { newtype True, newtype False }
+Nat <- choice { Z, S(Nat) }
+Int
+Float
+String
+Char
+Type
+```
+
+## 列表类型
+
+```ham3
+List <- (A: Type) => choice { Nil, Cons(A, List(A)) }
+
+mapList: <A: Type, B: Type>((A) -> B, List(A)) -> List(B)
+tailList: <A: Type>(List(A)) -> Maybe(List(A))
+filter: <A: Type>((A) -> Bool, List(A)) -> List(A)
+appendList: <A: Type>(List(A), List(A)) -> List(A)
+concat: <A: Type>(List(List(A))) -> List(A)
+reverse: <A: Type>(List(A)) -> List(A)
+foldl: <A: Type, B: Type>((B, A) -> B, B, List(A)) -> B
+foldr: <A: Type, B: Type>((A, B) -> B, B, List(A)) -> B
+take: <A: Type>(Nat, List(A)) -> List(A)
+drop: <A: Type>(Nat, List(A)) -> List(A)
+contains: <A: Type | Eq(A)>(A, List(A)) -> Bool
+all: <A: Type>((A) -> Bool, List(A)) -> Bool
+any: <A: Type>((A) -> Bool, List(A)) -> Bool
+sort: <A: Type | Ord(A)>(List(A)) -> List(A)
+```
+
+`length` 见 `Sized`，`head` 见 `Head`，`zipWith` 见 `Zip`，`map` 见 `Functor`。
+
+## 二元对
+
+```ham3
+Pair = (A: Type, B: Type) => { first: A, second: B }
+```
+
+## Maybe 与 Result
+
+```ham3
+Maybe = (A: Type) => choice { Some(A), None }
+
+valueOr: <A: Type>(A, Maybe(A)) -> A
+mapMaybe: <A: Type, B: Type>((A) -> B, Maybe(A)) -> Maybe(B)
+bindMaybe: <A: Type, B: Type>((A) -> Maybe(B), Maybe(A)) -> Maybe(B)
+isSome: <A: Type>(Maybe(A)) -> Bool
+isNone: <A: Type>(Maybe(A)) -> Bool
+```
+
+```ham3
+Result = (A: Type, E: Type) => choice { Err(E), Ok(A) }
+
+resultOr: <A: Type, E: Type>(A, Result(A, E)) -> A
+mapResult: <A: Type, B: Type, E: Type>((A) -> B, Result(A, E)) -> Result(B, E)
+bindResult: <A: Type, B: Type, E: Type>((A) -> Result(B, E), Result(A, E)) -> Result(B, E)
+resultToMaybe: <A: Type, E: Type>(Result(A, E)) -> Maybe(A)
+maybeToResult: <A: Type, E: Type>(Maybe(A), E) -> Result(A, E)
+```
+
+## 接口
+
+```ham3
+Eq = interface (A: Type) => {
+  eq: (A, A) -> Bool
+}
+
+Ord = interface (A: Type | Eq(A)) => {
+  less: (A, A) -> Bool
+}
+
+Show = interface (A: Type) => {
+  show: (A) -> String
+}
+
+Add = interface (A: Type) => {
+  add: (A, A) -> A
+}
+
+Mul = interface (A: Type) => {
+  mul: (A, A) -> A
+}
+
+Neg = interface (A: Type) => {
+  neg: (A) -> A
+}
+
+Div = interface (A: Type) => {
+  div: (A, A) -> A
+}
+
+Num = interface (A: Type | Add(A) & Mul(A)) => {
+  fromInt: (Int) -> A
+}
+
+Cast = interface (A: Type, B: Type) => {
+  cast: (A) -> B
+}
+
+Hash = interface (A: Type | Eq(A)) => {
+  hash: (A) -> Int
+}
+```
+
+## Sized、Head、Tail 与 Append
+
+```ham3
+Sized = interface (T: Type) => {
+  length: (T) -> Nat
+}
+
+Head = interface (T: Type, A: Type) => {
+  head: (T) -> Maybe(A)
+}
+
+Tail = interface (T: Type) => {
+  tail: (T) -> Maybe(T)
+}
+
+Append = interface (T: Type) => {
+  append: (T, T) -> T
+}
+```
+
+实例：
+
+```ham3
+Sized(List(A)) = impl <A: Type> { length = lengthList }
+Sized(Vect(n, A)) = impl <n: Nat, A: Type> { length = lengthVect }
+Sized(Array(n, A)) = impl <n: Nat, A: Type> { length = lengthArray }
+Sized(String) = impl { length = lengthString }
+
+Head(List(A), A) = impl <A: Type> { head = headList }
+Head(Vect(n, A), A) = impl <n: Nat, A: Type> { head = headVect }
+
+Tail(List(A)) = impl <A: Type> { tail = tailList }
+Append(List(A)) = impl <A: Type> { append = appendList }
+```
+
+具体函数：
+
+```ham3
+lengthList: <A: Type>(List(A)) -> Nat
+lengthVect: <A: Type, n: Nat>(Vect(n, A)) -> Nat
+lengthArray: <A: Type, n: Nat>(Array(n, A)) -> Nat
+lengthString: (String) -> Nat
+
+headList: <A: Type>(List(A)) -> Maybe(A)
+headVect: <A: Type, n: Nat>(Vect(n, A)) -> Maybe(A)
+
+tailList: <A: Type>(List(A)) -> Maybe(List(A))
+appendList: <A: Type>(List(A), List(A)) -> List(A)
+```
+
+`Head` 的 `head` 对 `Vect` 返回 `Maybe(A)`；非空 `Vect` 的精确 `head` 是 `Vect(S(n), A) -> A`，不用 `Head`。`Vect` 的 `tailVect` / `appendVect` 依赖长度，不套 `Tail` / `Append`。
+
+`Set`、`Map`、`Sequence`、`Queue`、`Deque`、`Stack`、`Heap`、`HashSet`、`HashMap` 都有 `Sized` 实例。`Sequence`、`Queue`、`Deque`、`Stack` 也有 `Head` / `Tail` / `Append`；`Heap` 有 `Head` / `Tail`，没有 `Append`；`Set`、`Map`、`HashSet`、`HashMap` 没有 `Head` / `Tail` / `Append`。
+
+## Functor、Applicative 与 Monad
+
+```ham3
+Functor = interface (F: Type -> Type) => {
+  map: <A: Type, B: Type>((A) -> B, F(A)) -> F(B)
+}
+
+Applicative = interface (F: Type -> Type | Functor(F)) => {
+  pure: <A: Type>(A) -> F(A)
+  ap: <A: Type, B: Type>(F((A) -> B), F(A)) -> F(B)
+}
+
+Monad = interface (M: Type -> Type | Applicative(M)) => {
+  flatMap: <A: Type, B: Type>((A) -> M(B), M(A)) -> M(B)
+}
+```
+
+实例：
+
+```ham3
+Functor(List) = impl { map = mapList }
+Functor(Maybe) = impl { map = mapMaybe }
+Functor((A: Type) => Vect(n, A)) = impl <n: Nat> { map = mapVect }
+Functor((A: Type) => Result(A, E)) = impl <E: Type> { map = mapResult }
+
+Monad(List) = impl { flatMap = flatMapList }
+Monad(Maybe) = impl { flatMap = flatMapMaybe }
+Monad((A: Type) => Result(A, E)) = impl <E: Type> { flatMap = flatMapResult }
+```
+
+`List`、`Maybe`、`Result`、`Vect(n)` 都有 `Applicative` 实例；`Vect` 在标准库里没有 `Monad`，但用户可以用对角线自己实现一个。具体函数：
+
+```ham3
+mapVect: <A: Type, B: Type, n: Nat>((A) -> B, Vect(n, A)) -> Vect(n, B)
+mapResult: <A: Type, B: Type, E: Type>((A) -> B, Result(A, E)) -> Result(B, E)
+
+flatMapList: <A: Type, B: Type>((A) -> List(B), List(A)) -> List(B)
+flatMapMaybe: <A: Type, B: Type>((A) -> Maybe(B), Maybe(A)) -> Maybe(B)
+flatMapResult: <A: Type, B: Type, E: Type>((A) -> Result(B, E), Result(A, E)) -> Result(B, E)
+```
+
+## Zip
+
+```ham3
+Zip = interface (F: Type -> Type) => {
+  zipWith: <A: Type, B: Type, C: Type>((A, B) -> C, F(A), F(B)) -> F(C)
+}
+
+zip: <F: Type -> Type | Zip(F), A: Type, B: Type>(F(A), F(B)) -> F(Pair(A, B))
+zip = <F: Type, A: Type, B: Type>(fa, fb) =>
+  zipWith((a, b) => { first = a, second = b }, fa, fb)
+```
+
+实例：
+
+```ham3
+Zip(List) = impl { zipWith = zipWithList }
+Zip((A: Type) => Vect(n, A)) = impl <n: Nat> { zipWith = zipWithVect }
+```
+
+具体函数：
+
+```ham3
+zipWithList: <A: Type, B: Type, C: Type>(
+  (A, B) -> C, List(A), List(B)
+) -> List(C)
+
+zipWithVect: <A: Type, B: Type, C: Type, n: Nat>(
+  (A, B) -> C, Vect(n, A), Vect(n, B)
+) -> Vect(n, C)
+```
+
+## Vect
+
+```ham3
+Vect: (Nat, Type) -> Type
+Vect <- (@Z, A) => choice { Nil }
+     <| (@S(k), A) => choice { Cons(A, Vect(k, A)) }
+
+tailVect: <A: Type, n: Nat>(Vect(S(n), A)) -> Vect(n, A)
+index: <A: Type>(n: Nat, i: Fin(n), vec: Vect(n, A)) -> A
+replicate: <A: Type>(n: Nat, A) -> Vect(n, A)
+appendVect: <A: Type>(n: Nat, m: Nat, Vect(n, A), Vect(m, A))
+  -> Vect(plus(n, m), A)
+toList: <A: Type, n: Nat>(Vect(n, A)) -> List(A)
+```
+
+`length` 见 `Sized`，`head` 见 `Head`，`map` 见 `Functor`，`zipWith` 见 `Zip`。
+
+```ham3
+SizedVect = (A: Type) => { n: Nat, vec: Vect(n, A) }
+
+getSizedVect: <A: Type>(sv: SizedVect(A), i: Fin(sv.n)) -> A
+```
+
+## Fin
+
+```ham3
+Fin: Nat -> Type
+Fin <- (@Z) => Void
+     <| (@S(k)) => choice { FZ, FS(Fin(k)) }
+
+integerToFin: (i: Int, n: Nat) -> Maybe(Fin(n))
+```
+
+## 数组
+
+```ham3
+Array: (Nat, Type) -> Type
+
+fromVect: <A: Type, n: Nat>(Vect(n, A)) -> Array(n, A)
+toVect: <A: Type, n: Nat>(Array(n, A)) -> Vect(n, A)
+at: <A: Type, n: Nat>(Fin(n), Array(n, A)) -> A
+modify: <A: Type, n: Nat>(Fin(n), A, Array(n, A)) -> Array(n, A)
+getAt: <A: Type>(n: Nat, i: Int, arr: Array(n, A)) -> Maybe(A)
+```
+
+`length` 见 `Sized`。
+
+```ham3
+SizedArray = (A: Type) => { n: Nat, arr: Array(n, A) }
+
+getSizedArray: <A: Type>(sa: SizedArray(A), i: Fin(sa.n)) -> A
+```
+
+## 集合与容器
+
+这些容器在可选的标准库模块里，按需引入：
+
+```ham3
+M = import("std/map")
+```
+
+`import` 返回模块导出的组合：`M.Map` 是类型，`M.insert` 是函数。也可以只接需要的名字：
+
+```ham3
+@{ Map, insert } = import("std/map")
+```
+
+容器自己的实现也在模块里。要用 `Sized(Set(A))` 这类实例，写 `importImpl "std/set"`；实现挂在独特类型上，所以先引入模块，再 `importImpl`。
+
+### Set
+
+模块：`std/set`
+
+```ham3
+Set: (A: Type) -> Type
+
+empty: <A: Type | Ord(A)>() -> Set(A)
+insert: <A: Type | Ord(A)>(A, Set(A)) -> Set(A)
+delete: <A: Type | Ord(A)>(A, Set(A)) -> Set(A)
+member: <A: Type | Ord(A)>(A, Set(A)) -> Bool
+union: <A: Type | Ord(A)>(Set(A), Set(A)) -> Set(A)
+intersection: <A: Type | Ord(A)>(Set(A), Set(A)) -> Set(A)
+difference: <A: Type | Ord(A)>(Set(A), Set(A)) -> Set(A)
+toList: <A: Type | Ord(A)>(Set(A)) -> List(A)
+fromList: <A: Type | Ord(A)>(List(A)) -> Set(A)
+```
+
+`Sized(Set(A))` 提供 `length`；`isEmpty` 可以用 `length == 0`。
+
+### Map
+
+模块：`std/map`
+
+```ham3
+Map: (K: Type, V: Type) -> Type
+Dict = Map
+
+empty: <K: Type, V: Type | Ord(K)>() -> Map(K, V)
+insert: <K: Type, V: Type | Ord(K)>(K, V, Map(K, V)) -> Map(K, V)
+lookup: <K: Type, V: Type | Ord(K)>(K, Map(K, V)) -> Maybe(V)
+delete: <K: Type, V: Type | Ord(K)>(K, Map(K, V)) -> Map(K, V)
+member: <K: Type, V: Type | Ord(K)>(K, Map(K, V)) -> Bool
+keys: <K: Type, V: Type | Ord(K)>(Map(K, V)) -> List(K)
+values: <K: Type, V: Type | Ord(K)>(Map(K, V)) -> List(V)
+toList: <K: Type, V: Type | Ord(K)>(Map(K, V)) -> List(Pair(K, V))
+fromList: <K: Type, V: Type | Ord(K)>(List(Pair(K, V))) -> Map(K, V)
+```
+
+### Sequence
+
+模块：`std/sequence`
+
+```ham3
+Sequence: (A: Type) -> Type
+Seq = Sequence
+
+empty: <A: Type>() -> Sequence(A)
+cons: <A: Type>(A, Sequence(A)) -> Sequence(A)
+snoc: <A: Type>(Sequence(A), A) -> Sequence(A)
+index: <A: Type>(Nat, Sequence(A)) -> Maybe(A)
+splitAt: <A: Type>(Nat, Sequence(A))
+  -> { left: Sequence(A), right: Sequence(A) }
+toList: <A: Type>(Sequence(A)) -> List(A)
+fromList: <A: Type>(List(A)) -> Sequence(A)
+```
+
+`Sequence` 有 `Head` / `Tail` / `Append` / `Sized` / `Zip` 实例；内部用 FingerTree。
+
+### Queue
+
+模块：`std/queue`
+
+```ham3
+Queue: (A: Type) -> Type
+
+empty: <A: Type>() -> Queue(A)
+push: <A: Type>(A, Queue(A)) -> Queue(A)
+toList: <A: Type>(Queue(A)) -> List(A)
+fromList: <A: Type>(List(A)) -> Queue(A)
+```
+
+`head` / `tail` 走 `Head` / `Tail`（队首）；`length` 走 `Sized`。
+
+### Deque
+
+模块：`std/deque`
+
+```ham3
+Deque: (A: Type) -> Type
+
+empty: <A: Type>() -> Deque(A)
+pushFront: <A: Type>(A, Deque(A)) -> Deque(A)
+pushBack: <A: Type>(A, Deque(A)) -> Deque(A)
+popFront: <A: Type>(Deque(A)) -> Maybe({ value: A, next: Deque(A) })
+popBack: <A: Type>(Deque(A)) -> Maybe({ value: A, next: Deque(A) })
+toList: <A: Type>(Deque(A)) -> List(A)
+fromList: <A: Type>(List(A)) -> Deque(A)
+```
+
+`head` / `tail` 看前端；`length` 走 `Sized`。
+
+### Stack
+
+模块：`std/stack`
+
+```ham3
+Stack: (A: Type) -> Type
+
+empty: <A: Type>() -> Stack(A)
+push: <A: Type>(A, Stack(A)) -> Stack(A)
+pop: <A: Type>(Stack(A)) -> Maybe({ value: A, next: Stack(A) })
+toList: <A: Type>(Stack(A)) -> List(A)
+fromList: <A: Type>(List(A)) -> Stack(A)
+```
+
+`head` / `tail` 走 `Head` / `Tail`；`length` 走 `Sized`。
+
+### Heap
+
+模块：`std/heap`
+
+```ham3
+Heap: (A: Type) -> Type
+PriorityQueue = Heap
+
+empty: <A: Type | Ord(A)>() -> Heap(A)
+insert: <A: Type | Ord(A)>(A, Heap(A)) -> Heap(A)
+merge: <A: Type | Ord(A)>(Heap(A), Heap(A)) -> Heap(A)
+toList: <A: Type | Ord(A)>(Heap(A)) -> List(A)
+fromList: <A: Type | Ord(A)>(List(A)) -> Heap(A)
+```
+
+`head` 走 `Head`（最小值），`tail` 走 `Tail`（删除最小值），`length` 走 `Sized`。Heap 没有 `Append`，合并用 `merge`。
+
+### HashSet
+
+模块：`std/hash-set`
+
+```ham3
+HashSet: (A: Type) -> Type
+
+empty: <A: Type | Hash(A)>() -> HashSet(A)
+insert: <A: Type | Hash(A)>(A, HashSet(A)) -> HashSet(A)
+delete: <A: Type | Hash(A)>(A, HashSet(A)) -> HashSet(A)
+member: <A: Type | Hash(A)>(A, HashSet(A)) -> Bool
+union: <A: Type | Hash(A)>(HashSet(A), HashSet(A)) -> HashSet(A)
+intersection: <A: Type | Hash(A)>(HashSet(A), HashSet(A)) -> HashSet(A)
+difference: <A: Type | Hash(A)>(HashSet(A), HashSet(A)) -> HashSet(A)
+toList: <A: Type | Hash(A)>(HashSet(A)) -> List(A)
+fromList: <A: Type | Hash(A)>(List(A)) -> HashSet(A)
+```
+
+### HashMap
+
+模块：`std/hash-map`
+
+```ham3
+HashMap: (K: Type, V: Type) -> Type
+
+empty: <K: Type, V: Type | Hash(K)>() -> HashMap(K, V)
+insert: <K: Type, V: Type | Hash(K)>(K, V, HashMap(K, V)) -> HashMap(K, V)
+lookup: <K: Type, V: Type | Hash(K)>(K, HashMap(K, V)) -> Maybe(V)
+delete: <K: Type, V: Type | Hash(K)>(K, HashMap(K, V)) -> HashMap(K, V)
+member: <K: Type, V: Type | Hash(K)>(K, HashMap(K, V)) -> Bool
+keys: <K: Type, V: Type | Hash(K)>(HashMap(K, V)) -> List(K)
+values: <K: Type, V: Type | Hash(K)>(HashMap(K, V)) -> List(V)
+toList: <K: Type, V: Type | Hash(K)>(HashMap(K, V)) -> List(Pair(K, V))
+fromList: <K: Type, V: Type | Hash(K)>(List(Pair(K, V))) -> HashMap(K, V)
+```
+
+### Zipper
+
+模块：`std/zipper`
+
+```ham3
+ListZipper: (A: Type) -> Type
+
+fromList: <A: Type>(Nat, List(A)) -> Maybe(ListZipper(A))
+focus: <A: Type>(ListZipper(A)) -> A
+left: <A: Type>(ListZipper(A)) -> Maybe(ListZipper(A))
+right: <A: Type>(ListZipper(A)) -> Maybe(ListZipper(A))
+update: <A: Type>(A, ListZipper(A)) -> ListZipper(A)
+toList: <A: Type>(ListZipper(A)) -> List(A)
+```
+
+```ham3
+Tree: (A: Type) -> Type
+Tree = (A: Type) => newtype choice { Leaf, Node(Tree(A), A, Tree(A)) }
+
+TreeZipper: (A: Type) -> Type
+```
+
+`TreeZipper` 提供 `down` / `up` / `left` / `right` / `update` / `focus` / `toTree`。
+
+`FingerTree` 是 `Sequence` / `Heap` 的内部实现，暂不作为公开 API；需要自定义 measure 时再单独提供 `std/finger-tree`。
+
+## 字符与字符串
+
+```ham3
+Char: Type
+String: Type
+
+charAt: (Nat, String) -> Maybe(Char)
+toChars: (String) -> List(Char)
+fromChars: (List(Char)) -> String
+substring: (Nat, Nat, String) -> String
+lines: (String) -> List(String)
+words: (String) -> List(String)
+split: (String, String) -> List(String)
+join: (String, List(String)) -> String
+trim: (String) -> String
+startsWith: (String, String) -> Bool
+endsWith: (String, String) -> Bool
+```
+
+`length` 见 `Sized(String)`。`String.toUpper`、`String.toLower`、`String.contains` 用类型命名空间：
+
+```ham3
+String.toUpper: (String) -> String
+String.toLower: (String) -> String
+String.contains: (String, String) -> Bool
+```
+
+```ham3
+isDigit: (Char) -> Bool
+isAlpha: (Char) -> Bool
+isSpace: (Char) -> Bool
+```
+
+`Char.toUpper`、`Char.toLower` 用类型命名空间：
+
+```ham3
+Char.toUpper: (Char) -> Char
+Char.toLower: (Char) -> Char
+```
+
+## Nat
+
+```ham3
+plus: (Nat, Nat) -> Nat
+pred: (Nat) -> Maybe(Nat)
+```
+
+## os
+
+```ham3
+print: <S: Type, s: S>(String, World(s)) -> World(s)
+readLine: <S: Type, s: S>(World(s)) -> { line: String, next: World(s) }
+exit: <S: Type, s: S>(World(s)) -> World(Done)
+```
+
+## 运算符
+
+| 运算符 | 接口          | 等价形式                    |
+| ------ | ------------- | --------------------------- |
+| `+`    | `Add`         | `add(a, b)`                 |
+| `-`    | `Neg` / `Add` | `neg(a)` / `add(a, neg(b))` |
+| `*`    | `Mul`         | `mul(a, b)`                 |
+| `/`    | `Div`         | `div(a, b)`                 |
+| `==`   | `Eq`          | `eq(a, b)`                  |
+| `!=`   | `Eq`          | `!eq(a, b)`                 |
+| `<`    | `Ord`         | `less(a, b)`                |
+| `>`    | `Ord`         | `less(b, a)`                |
+| `<=`   | `Ord`         | `!less(b, a)`               |
+| `>=`   | `Ord`         | `!less(a, b)`               |
+| `&&`   | `Bool`        | 逻辑与                      |
+| `\|\|` | `Bool`        | 逻辑或                      |
+| `!`    | `Bool`        | 逻辑非                      |
+| `\|>`  | —             | 管道                        |
+| `<\|`  | —             | 分支                        |
