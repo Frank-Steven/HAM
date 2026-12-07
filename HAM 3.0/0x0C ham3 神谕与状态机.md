@@ -12,7 +12,9 @@
 World: (s: State) -> Type
 ```
 
-`affine World(s)` 是仿射令牌类型，表示当前状态为 `s` 的外部世界令牌。`s` 是一个状态值，不是状态类型；`affine World(Running)` 里的 `Running` 是 `ConsoleState` 的一个值。跟变体和组合不同，`World` 是一个抽象类型族，由运行时提供，属于神谕类型。
+`affine World(s)` 是仿射令牌类型，表示当前状态为 `s` 的外部世界令牌。`s` 是一个状态值，不是状态类型；`affine World(Running)` 里的 `Running` 是 `ConsoleState` 的一个值。跟变体和组合不同，`World` 是一个抽象类型族，由运行时提供，是神谕类型。
+
+> 提示：神谕类型指由运行时提供实现或编译器内置的类型，程序无法自己定义其构造子。
 
 下面每个例子都会重新写一次 `World: (s: ...) -> Type`，只是为了说明这个例子的状态类型；实际程序里 `World` 是原语，只声明一次。
 

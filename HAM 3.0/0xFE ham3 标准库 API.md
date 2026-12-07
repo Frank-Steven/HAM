@@ -16,6 +16,30 @@ Char
 Type
 ```
 
+## 等式与证明
+
+```ham3
+Equal: <A: Type>(A, A) -> Type
+Refl: <A: Type, x: A>(erase Equal(x, x)) // 构造子
+
+cong: <A: Type, B: Type, x: A, y: A>(
+  f: (A) -> B, erase Equal(x, y)
+) -> Equal(f(x), f(y))
+
+sym: <A: Type, x: A, y: A>(erase Equal(x, y)) -> Equal(y, x)
+
+trans: <A: Type, x: A, y: A, z: A>(
+  erase Equal(x, y), erase Equal(y, z)
+) -> Equal(x, z)
+
+rewrite: <A: Type, x: A, y: A, P: A -> Type>(
+  erase Equal(x, y), P(x)
+) -> P(y)
+
+Dec: (A: Type) -> Type
+Dec = (A: Type) => choice { Yes(A), No((A) -> Void) }
+```
+
 ## 列表类型
 
 ```ham3
