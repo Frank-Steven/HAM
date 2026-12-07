@@ -73,7 +73,7 @@ hstrV = <function>
 harrV = <function>
 hvalV = <function>
 hcombV = <function>
-st0 = { out = [], outP = [], counter = 0, numGlobals = 0, globals = "", types = "", hasRuntime = false, decls = "", hasPrintf = false, hasScanfDecl = false, hasScanf = false, hasScanfInt = false, hasRand = false, funcs = [], fnCounter = 0, cloCounter = 0, envCounter = 0, envs = [{ id = 0, items = [], parent = -1 }], compiled = [], lazy = [], curLabel = "entry" }
+st0 = { out = [], outP = [], counter = 0, numGlobals = 0, globals = "", types = "", hasRuntime = false, decls = "", hasPrintf = false, hasScanfDecl = false, hasScanf = false, hasScanfInt = false, hasRand = false, funcs = [], fnCounter = 0, cloCounter = 0, envCounter = 0, envs = [[{ id = 0, items = [], parent = -1 }]], compiled = [], lazy = [], curLabel = "entry" }
 joinFlat = <function>
 pushLine = <function>
 mergePairs = <function>
@@ -108,6 +108,8 @@ descEq = <function>
 descTysText = <function>
 descText = <function>
 unboxDesc = <function>
+envBlock = 64
+envBlockOf = <function>
 envGet = <function>
 envDefine = <function>
 findItem = <function>

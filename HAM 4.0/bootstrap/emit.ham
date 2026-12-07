@@ -38,7 +38,7 @@ hcombV = (ptr, keys, tys) => { tag = "hcomb", ptr = ptr, keys = keys, tys = tys 
 
 // ---- 编译器状态 ----
 // curLabel = 当前基本块标签
-// envs = 环境表（id -> { items, parent }），闭包按 id 捕获，定义后写的键对既有闭包可见
+// envs = 环境块表（64 块；id -> { items, parent }），闭包按 id 捕获，定义后写的键对既有闭包可见
 // compiled = 已编译（含编译中）的函数表：{ cloId, sig, name, retTy, paramTys, retKnown }
 // lazy = 惰性声明表（弹栈实现覆写语义）
 
@@ -49,7 +49,7 @@ st0 = { out = [], outP = [], counter = 0, numGlobals = 0, globals = "",
         decls = "", hasPrintf = false, hasScanfDecl = false,
         hasScanf = false, hasScanfInt = false, hasRand = false,
         funcs = [], fnCounter = 0, cloCounter = 0, envCounter = 0,
-        envs = [{ id = 0, items = [], parent = 0 - 1 }],
+        envs = [[{ id = 0, items = [], parent = 0 - 1 }]],
         compiled = [], lazy = [], curLabel = "entry" }
 
 // 小数组直接拼接（仅用于 ≤64 行的待并入缓冲）
@@ -302,13 +302,21 @@ unboxDesc = (st, hv, d) =>
 
 // ---- 环境（id 间接表；闭包捕获 id，后定义对既有闭包可见）----
 
-// id 即索引（envNew 按序分配），直连 O(1)
-envGet = (st, id) => st.envs[id]
+// id 即序号（envNew 按序分配）；envs 为 64 块表：id → 块、槽 id%64
+// 整块拷贝 ≤64 元素，避免 O(n²) 全表复制与跨帧存留
+// 注意：HAM 的 / 不能整除时得 Float，下标须用可整除形式
+envBlock = 64
+
+envBlockOf = id => (id - (id % envBlock)) / envBlock
+
+envGet = (st, id) => st.envs[envBlockOf(id)][id % envBlock]
 
 envDefine = (st, id, name, value) =>
+  let { bi = envBlockOf(id) } in
   let { e = envGet(st, id) } in
-  (st <| { envs = Array.modify(st.envs, id,
-            { id = e.id, items = e.items + [{ name = name, value = value }], parent = e.parent }) })
+  let { e2 = { id = e.id, items = e.items + [{ name = name, value = value }], parent = e.parent } } in
+  (st <| { envs = Array.modify(st.envs, bi,
+             Array.modify(st.envs[bi], id % envBlock, e2)) })
 
 findItem <- (items, name, i) =>
   if (i < 0) {}
@@ -322,9 +330,13 @@ envLookup <- (st, id, name) =>
   else v
 
 envNew = (st, parentId) =>
-  { id = st.envCounter + 1,
-    st = st <| { envCounter = st.envCounter + 1,
-                 envs = st.envs + [{ id = st.envCounter + 1, items = [], parent = parentId }] } }
+  let { id = st.envCounter + 1 } in
+  let { e = { id = id, items = [], parent = parentId } } in
+  let { nb = Array.length(st.envs) } in
+  let { last = st.envs[nb - 1] } in
+  let { envs2 = if (Array.length(last) >= envBlock) st.envs + [[e]]
+                else Array.modify(st.envs, nb - 1, last + [e]) } in
+  { id = id, st = st <| { envCounter = id, envs = envs2 } }
 
 // ---- 组合值（关联表）----
 
