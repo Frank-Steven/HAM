@@ -124,6 +124,8 @@ needRuntime = st =>
                   "declare ptr @ham_array_map(ptr, ptr)\n" +
                   "declare ptr @ham_array_filter(ptr, ptr)\n" +
                   "declare %HamValue @ham_array_fold(ptr, %HamValue, ptr)\n" +
+                  "declare ptr @ham_thunk_new(ptr, ptr)\n" +
+                  "declare %HamValue @ham_force(%HamValue)\n" +
                   "declare %HamValue @ham_os_input()\n" +
                   "declare %HamValue @ham_os_read_file(ptr)\n" +
                   "declare %HamValue @ham_os_write_file(ptr, ptr)\n" +
@@ -400,8 +402,10 @@ emitArrayAt = (st, arr, idxV) =>
     let { sl = stEmitVal(sp.st, "load ptr, ptr " + sp.name) } in
     let { se = stEmitVal(sl.st, "getelementptr %HamValue, ptr " + sl.name + ", i64 " + p.text) } in
     let { hv = stEmitVal(se.st, "load %HamValue, ptr " + se.name) } in
-    if (arr.elem == "") { st = hv.st, v = hvalV(hv.name) }
-    else unboxFromHv(hv.st, hv.name, arr.elem)
+    // 统一 force：thunk 求值并记忆化，立即值原样返回
+    let { f = stEmitVal(hv.st, "call %HamValue @ham_force(%HamValue " + hv.name + ")") } in
+    if (arr.elem == "") { st = f.st, v = hvalV(f.name) }
+    else unboxFromHv(f.st, f.name, arr.elem)
 
 // 字符串下标：ham_str_at（shim 自带边界检查），拆出 Char
 emitStrAt = (st, v, idxV) =>
@@ -443,16 +447,58 @@ fillSlots <- (st, vals, slots, i, elem) =>
     let { st1 = stEmit(se.st, "store %HamValue " + b.text + ", ptr " + se.name) } in
     fillSlots(st1, vals, slots, i + 1, elemUnify(elem, vals[i]))
 
-// 数组字面量：ham_array_new + 逐元素装箱 store（种子期立即值，thunk 随后增量）
-evalArrayLit = (st, envId, items) =>
-  let { a = evalArgs(st, envId, items, 0, []) } in
-  let { st1 = needRuntime(a.st) } in
-  let { n = stEmitVal(st1, "call ptr @ham_array_new(i64 " + str(Array.length(a.vals)) + ")") } in
+// ---- 惰性数组元素（0x03：元素是函数应用的结果，首次访问求值并记忆化）----
+// 编译期常量元素直接装箱；其余表达式合成零参闭包编译为 thunk，
+// 读取时经 ham_force 统一入口（tag 9 force，否则原样返回）
+
+isConstNode = node => member(node.kind, ["int", "float", "str", "char", "bool", "empty"])
+
+// 物化 thunk：捕获装箱进 HamArray，ham_thunk_new 包装（state=0）
+buildThunk = (st, fnName, caps) =>
+  let { st1 = needRuntime(st) } in
+  let { n = stEmitVal(st1, "call ptr @ham_array_new(i64 " + str(Array.length(caps)) + ")") } in
   let { sp = stEmitVal(n.st, "getelementptr %HamArray, ptr " + n.name + ", i32 0, i32 1") } in
   let { sl = stEmitVal(sp.st, "load ptr, ptr " + sp.name) } in
-  let { filled = fillSlots(sl.st, a.vals, sl.name, 0, "?") } in
+  let { vals = Array.map(caps, c => c.value) } in
+  let { filled = fillSlots(sl.st, vals, sl.name, 0, "?") } in
+  let { t = stEmitVal(filled.st, "call ptr @ham_thunk_new(ptr @" + fnName + ", ptr " + n.name + ")") } in
+  { st = t.st, text = t.name }
+
+// 槽位源：常量立即装箱；其余表达式合成 thunk 闭包（编译期不展开，运行时 force）
+lazySlotSrc = (st, envId, node) =>
+  if (isConstNode(node))
+    let { e = evalE(st, envId, node) } in
+    let { b = box(e.st, e.v) } in { st = b.st, text = b.text, ty = vElemTy(e.v) }
+  else
+    let { st0 = st <| { cloCounter = st.cloCounter + 1 } } in
+    let { fn = closV(st0.cloCounter, [], "", node, envId) } in
+    let { cc = compileClosureFn(st0, fn, "thunk", "", "") } in
+    let { t = buildThunk(cc.st, cc.name, cc.caps) } in
+    let { b = boxPtr(t.st, t.text, 9) } in
+    { st = b.st, text = b.text, ty = cc.elemOut }
+
+elemUnifyTy = (cur, t) =>
+  if (cur == "?") t
+  else if (t == cur) cur
+  else ""
+
+fillLazySlots <- (st, envId, items, slots, i, elem) =>
+  if (i >= Array.length(items)) { st = st, elem = elem }
+  else
+    let { src = lazySlotSrc(st, envId, items[i]) } in
+    let { se = stEmitVal(src.st, "getelementptr %HamValue, ptr " + slots + ", i64 " + str(i)) } in
+    let { st1 = stEmit(se.st, "store %HamValue " + src.text + ", ptr " + se.name) } in
+    fillLazySlots(st1, envId, items, slots, i + 1, elemUnifyTy(elem, src.ty))
+
+// 数组字面量：ham_array_new + 逐槽位写入（常量立即值，表达式为 thunk）
+evalArrayLit = (st, envId, items) =>
+  let { st1 = needRuntime(st) } in
+  let { n = stEmitVal(st1, "call ptr @ham_array_new(i64 " + str(Array.length(items)) + ")") } in
+  let { sp = stEmitVal(n.st, "getelementptr %HamArray, ptr " + n.name + ", i32 0, i32 1") } in
+  let { sl = stEmitVal(sp.st, "load ptr, ptr " + sp.name) } in
+  let { filled = fillLazySlots(sl.st, envId, items, sl.name, 0, "?") } in
   { st = filled.st,
-    v = harrV(n.name, str(Array.length(a.vals)), if (filled.elem == "?") "" else filled.elem) }
+    v = harrV(n.name, str(Array.length(items)), if (filled.elem == "?") "" else filled.elem) }
 
 // ---- 指令发射 ----
 
@@ -826,14 +872,16 @@ fvOf = (node, bound, acc) =>
 // 约定：%HamValue @ham_N(ptr %env, %HamValue %p0 [, %HamValue %p1])
 // 捕获环境在调用点装箱为 HamArray，函数入口逐槽位拆出绑定
 
+// 捕获值是否无运行时数据（可经编译期环境链直接使用，无需装箱捕获）：
+// native/clos 全局可达；常量与纯常量组合可安全嵌入
+capIsSafe = v =>
+  if (v.tag == "opnd") v.text[0] != '%'
+  else if (v.tag == "comb") Array.fold(v.items, true, (ok, it) => ok && capIsSafe(it.value))
+  else member(v.tag, ["native", "clos", "strc", "charc", "empty"])
+
 // 解析自由变量为捕获表：
 // - 惰性声明先在调用点求值（副作用/SSA 落在正确的函数上下文），再捕获
-// - native、闭包（经 compiled 注册表调用）、纯 native 组合：编译期全局可达，不捕获
-isAllNative <- (items, i) =>
-  if (i >= Array.length(items)) true
-  else if (items[i].value.tag == "native") isAllNative(items, i + 1)
-  else false
-
+// - 无运行时数据的值（native/clos/常量组合）经编译期环境链全局可达，不捕获
 resolveCaps <- (st, envId, names, i, acc) =>
   if (i >= Array.length(names)) { st = st, caps = acc }
   else
@@ -843,16 +891,10 @@ resolveCaps <- (st, envId, names, i, acc) =>
        if (idx < 0) resolveCaps(st, envId, names, i + 1, acc)
        else
          let { r = lookupLazy(st, names[i]) } in
-         if ((r.v.tag == "clos") || (r.v.tag == "native") ||
-             ((r.v.tag == "comb") && isAllNative(r.v.items, 0)))
-           resolveCaps(r.st, envId, names, i + 1, acc)
-         else
-           resolveCaps(r.st, envId, names, i + 1, acc + [{ name = names[i], value = r.v }])
-     else if ((v.tag == "native") || (v.tag == "clos") ||
-              ((v.tag == "comb") && isAllNative(v.items, 0)))
-       resolveCaps(st, envId, names, i + 1, acc)
-     else
-       resolveCaps(st, envId, names, i + 1, acc + [{ name = names[i], value = v }]))
+         if (capIsSafe(r.v)) resolveCaps(r.st, envId, names, i + 1, acc)
+         else resolveCaps(r.st, envId, names, i + 1, acc + [{ name = names[i], value = r.v }])
+     else if (capIsSafe(v)) resolveCaps(st, envId, names, i + 1, acc)
+     else resolveCaps(st, envId, names, i + 1, acc + [{ name = names[i], value = v }]))
 
 // 从 %env 逐槽位拆出捕获并绑定（comb 捕获恢复键表语义）
 bindCaps <- (st, envId, caps, slots, i) =>
@@ -918,6 +960,7 @@ compileClosureNew = (st, fn, conv, sig, rc, elemTy, accTy) =>
             paramTys = c.paramTys, retKnown = c.retKnown, elemOut = vElemTy(bodyR.v) }
         else c) } } in
   let { argText = if (conv == "fold") "ptr %env, %HamValue %p0, %HamValue %p1"
+                  else if (conv == "thunk") "ptr %env"
                   else "ptr %env, %HamValue %p0" } in
   let { fnText = "define %HamValue @" + fnName + "(" + argText + ") {\nentry:\n" +
                  stU.out + "}\n\n" } in

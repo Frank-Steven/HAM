@@ -1,0 +1,282 @@
+opndV = <function>
+strcV = <function>
+charcV = <function>
+emptyV = { tag = "empty" }
+combV = <function>
+nativeV = <function>
+closV = <function>
+hstrV = <function>
+harrV = <function>
+hvalV = <function>
+hcombV = <function>
+st0 = { out = "", counter = 0, numGlobals = 0, globals = "", types = "", hasRuntime = false, decls = "", hasPrintf = false, hasScanfDecl = false, hasScanf = false, hasScanfInt = false, hasRand = false, funcs = "", fnCounter = 0, cloCounter = 0, envCounter = 0, envs = [{ id = 0, items = [], parent = -1 }], compiled = [], lazy = [], curLabel = "entry" }
+stEmit = <function>
+stFresh = <function>
+stFreshLabel = <function>
+stEmitVal = <function>
+stBeginBlock = <function>
+stBr = <function>
+ensureScanfDecl = <function>
+needPrintf = <function>
+needScanf = <function>
+needScanfInt = <function>
+needRand = <function>
+needRuntime = <function>
+escChar = <function>
+escapeIr = <function>
+addGlobalString = <function>
+addGlobalHString = <function>
+strToHPtr = <function>
+boxLit = <function>
+boxPtr = <function>
+box = <function>
+unboxFromHv = <function>
+envGet = <function>
+envDefine = <function>
+findItem = <function>
+envLookup = <function>
+envNew = <function>
+combFind = <function>
+combSet = <function>
+materializeComb = <function>
+combKeyIdx = <function>
+ensureHcomb = <function>
+overridePlan = <function>
+appendNew = <function>
+fillOverride = <function>
+emitCombOverride = <function>
+isLitNum = <function>
+vToOpnd = <function>
+promote = <function>
+isStrLit = <function>
+litText = <function>
+emitStrConcat = <function>
+stBoundsCheck = <function>
+arrLenOpnd = <function>
+emitArrayAt = <function>
+emitStrAt = <function>
+arrayConcatV = <function>
+vElemTy = <function>
+elemUnify = <function>
+fillSlots = <function>
+isConstNode = <function>
+buildThunk = <function>
+lazySlotSrc = <function>
+elemUnifyTy = <function>
+fillLazySlots = <function>
+evalArrayLit = <function>
+arithInstr = <function>
+emitArith = <function>
+cmpPred = <function>
+emitCompare = <function>
+condToI1 = <function>
+emitLogic = <function>
+emitPrint = <function>
+emitPrintOpnd = <function>
+advanceToken = <function>
+osToken = <function>
+callNative = <function>
+anySymbolic = <function>
+argsToOpnds = <function>
+bindParams = <function>
+interpretCall = <function>
+catNameToTy = <function>
+findCompiled = <function>
+emitFnCall = <function>
+paramDeclsText = <function>
+compileCall = <function>
+capIsCompileTime = <function>
+checkRuntimeCaps = <function>
+compileNewFn = <function>
+bindFnParams = <function>
+finishFn = <function>
+fvIdent = <function>
+fvList = <function>
+fvCombBinds = <function>
+combBindKeys = <function>
+paramBound = <function>
+fvOf = <function>
+capIsSafe = <function>
+resolveCaps = <function>
+bindCaps = <function>
+bindBoxedParams = <function>
+checkFoldTy = <function>
+compileClosureFn = <function>
+compileClosureNew = <function>
+buildClosure = <function>
+arrHOF = <function>
+finishHOF = <function>
+callValue = <function>
+evalIf = <function>
+branchIf = <function>
+evalCombLit = <function>
+evalBinds = <function>
+bindComb = <function>
+declMatches = <function>
+lastDeclIdx = <function>
+dropIdx = <function>
+lookupLazy = <function>
+bindPattern = <function>
+evalBinary = <function>
+emitEq = <function>
+hvEqEmpty = <function>
+evalE = <function>
+evalArgs = <function>
+evalNot = <function>
+evalNeg = <function>
+evalProject = <function>
+compile = <function>
+assemble = <function>
+isDigit = <function>
+isAlpha = <function>
+isAlnum = <function>
+isHSpace = <function>
+member = <function>
+substr = <function>
+scanIdent = <function>
+scanNumber = <function>
+scanInt = <function>
+escapeOf = <function>
+scanString = <function>
+scanChar = <function>
+skipComment = <function>
+ops4 = ["...."]
+ops3 = ["<=>", "..."]
+ops2 = ["<-", "<|", "|>", "<~", "->", "=>", "<=", ">=", "==", "!=", "&&", "||"]
+ops1 = ["+", "-", "*", "/", "%", "<", ">", "=", ".", ",", "(", ")", "{", "}", "[", "]", "$", "`", "!", "~", "|", "&", ":", "#"]
+matchOp = <function>
+tok = <function>
+lex = <function>
+tokenize = <function>
+kws = ["if", "else", "let", "in", "where", "is", "isnt", "as", "subseteq", "subset"]
+peekTok = <function>
+binOpText = <function>
+prec = <function>
+isRightAssocOp = <function>
+binLoop = <function>
+parseBinary = <function>
+parseUnary = <function>
+parsePostfixEntry = <function>
+parsePostfix = <function>
+parseArgList = <function>
+argsLoop = <function>
+scanKeys = <function>
+paramOne = <function>
+tryParams = <function>
+paramFinish = <function>
+tryLambda = <function>
+parseIf = <function>
+parseLet = <function>
+parseBrace = <function>
+braceElems = <function>
+braceNext = <function>
+parseArrayLit = <function>
+arrayElems = <function>
+parsePrimaryRaw = <function>
+parseDecl = <function>
+parseProgram = <function>
+parse = <function>
+joinNodes = <function>
+joinNames = <function>
+showParam = <function>
+showParams = <function>
+showBind = <function>
+showBinds = <function>
+showField = <function>
+showFields = <function>
+showDecl = <function>
+showDecls = <function>
+showAst = <function>
+os = { output = <native>, input = <native>, inputInt = <native>, random = <native>, readFile = <native>, writeFile = <native>, value = {} }
+src = "{ os } = import("os")
+arr = [os.inputInt.value, 7]
+main = os.output(arr[1])
+"
+ir = "; generated by hamc-ham (HAM bootstrap v0)
+
+%HamValue = type { i32, i64 }
+%HamString = type { i64, ptr }
+%HamArray = type { i64, ptr }
+%HamComb = type { i64, ptr }
+
+declare ptr @ham_str_concat(ptr, ptr)
+declare i32 @ham_str_eq(ptr, ptr)
+declare %HamValue @ham_str_at(ptr, i64)
+declare ptr @ham_int_to_str(i64)
+declare ptr @ham_double_to_str(double)
+declare ptr @ham_char_to_str(i64)
+declare ptr @ham_array_new(i64)
+declare ptr @ham_array_concat(ptr, ptr)
+declare ptr @ham_comb_new(i64)
+declare ptr @ham_closure_new(ptr, ptr)
+declare ptr @ham_array_map(ptr, ptr)
+declare ptr @ham_array_filter(ptr, ptr)
+declare %HamValue @ham_array_fold(ptr, %HamValue, ptr)
+declare ptr @ham_thunk_new(ptr, ptr)
+declare %HamValue @ham_force(%HamValue)
+declare %HamValue @ham_os_input()
+declare %HamValue @ham_os_read_file(ptr)
+declare %HamValue @ham_os_write_file(ptr, ptr)
+declare void @ham_os_output(%HamValue)
+declare void @ham_trap(ptr)
+declare i32 @scanf(ptr, ...)
+declare i32 @printf(ptr, ...)
+
+@.scanf.fmt.d = private unnamed_addr constant [5 x i8] c"%lld\00"
+@inbuf.d = global i64 0
+@.str.0 = private unnamed_addr constant [26 x i8] c"array index out of bounds\00"
+@.fmt.s = private unnamed_addr constant [3 x i8] c"%s\00"
+@.fmt.d = private unnamed_addr constant [5 x i8] c"%lld\00"
+@.fmt.f = private unnamed_addr constant [3 x i8] c"%f\00"
+@.fmt.c = private unnamed_addr constant [3 x i8] c"%c\00"
+@.fmt.d32 = private unnamed_addr constant [3 x i8] c"%d\00"
+
+define %HamValue @ham_0(ptr %env) {
+entry:
+  %0 = getelementptr %HamArray, ptr %env, i32 0, i32 1
+  %1 = load ptr, ptr %0
+  %2 = call i32 (ptr, ...) @scanf(ptr @.scanf.fmt.d, ptr @inbuf.d)
+  %3 = load i64, ptr @inbuf.d
+  %4 = insertvalue %HamValue undef, i32 1, 0
+  %5 = insertvalue %HamValue %4, i64 %3, 1
+  ret %HamValue %5
+}
+
+define i32 @main() {
+entry:
+  %0 = call ptr @ham_array_new(i64 2)
+  %1 = getelementptr %HamArray, ptr %0, i32 0, i32 1
+  %2 = load ptr, ptr %1
+  %3 = call ptr @ham_array_new(i64 0)
+  %4 = getelementptr %HamArray, ptr %3, i32 0, i32 1
+  %5 = load ptr, ptr %4
+  %6 = call ptr @ham_thunk_new(ptr @ham_0, ptr %3)
+  %7 = ptrtoint ptr %6 to i64
+  %8 = insertvalue %HamValue undef, i32 9, 0
+  %9 = insertvalue %HamValue %8, i64 %7, 1
+  %10 = getelementptr %HamValue, ptr %2, i64 0
+  store %HamValue %9, ptr %10
+  %11 = insertvalue %HamValue undef, i32 1, 0
+  %12 = insertvalue %HamValue %11, i64 7, 1
+  %13 = getelementptr %HamValue, ptr %2, i64 1
+  store %HamValue %12, ptr %13
+  %16 = icmp slt i64 1, 0
+  %17 = icmp sge i64 1, 2
+  %18 = or i1 %16, %17
+  br i1 %18, label %oob14, label %ok15
+oob14:
+  call void @ham_trap(ptr @.str.0)
+  unreachable
+ok15:
+  %19 = getelementptr %HamArray, ptr %0, i32 0, i32 1
+  %20 = load ptr, ptr %19
+  %21 = getelementptr %HamValue, ptr %20, i64 1
+  %22 = load %HamValue, ptr %21
+  %23 = call %HamValue @ham_force(%HamValue %22)
+  %24 = extractvalue %HamValue %23, 1
+  %25 = call i32 (ptr, ...) @printf(ptr @.fmt.d, i64 %24)
+  ret i32 0
+}
+"
+ok = true
+main = { output = <native>, input = <native>, inputInt = <native>, random = <native>, readFile = <native>, writeFile = <native>, value = {} }

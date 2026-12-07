@@ -121,6 +121,43 @@ HamArray *ham_array_concat(const HamArray *a, const HamArray *b) {
   return r;
 }
 
+// ---- 惰性 thunk（0x04 §0x03）：state 0 未求值 / 1 求值中 / 2 已求值 ----
+
+typedef struct {
+  void *fn;            // HamValue (*)(HamArray *env)
+  HamArray *env;
+  HamValue result;
+  int state;
+} HamThunk;
+
+typedef HamValue (*HamFn0)(HamArray *);
+
+HamThunk *ham_thunk_new(void *fn, HamArray *env) {
+  HamThunk *t = malloc(sizeof(HamThunk));
+  t->fn = fn;
+  t->env = env;
+  t->result = (HamValue){0, 0};
+  t->state = 0;
+  return t;
+}
+
+// force：记忆化；state 1 说明自引用循环，trap
+HamValue ham_thunk_force(HamThunk *t) {
+  if (t->state == 2) return t->result;
+  if (t->state == 1) ham_trap("无限循环：thunk 自引用");
+  HamFn0 f = (HamFn0)t->fn;
+  t->state = 1;
+  t->result = f(t->env);
+  t->state = 2;
+  return t->result;
+}
+
+// 统一 force 入口：thunk 求值并记忆化，其余值原样返回（槽位格式统一的关键）
+HamValue ham_force(HamValue v) {
+  if (v.tag == 9) return ham_thunk_force((HamThunk *)(size_t)v.payload);
+  return v;
+}
+
 // 高阶内建：闭包按 boxed 约定回调（fn(env, elem) / fn(env, acc, elem)）
 
 HamArray *ham_array_map(const HamArray *a, const HamClosure *c) {
@@ -160,8 +197,9 @@ HamComb *ham_comb_new(long long nslots) {
 
 // ---- 神谕 ----
 
-// 按 tag 分派打印（Bool 与 emit 的 %d 路径一致，打印整数）
+// 按 tag 分派打印（Bool 与 emit 的 %d 路径一致，打印整数）；thunk 先 force
 void ham_os_output(HamValue v) {
+  v = ham_force(v);
   switch (v.tag) {
   case 1: printf("%lld", v.payload); break;
   case 2: {

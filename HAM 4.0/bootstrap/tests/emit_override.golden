@@ -59,6 +59,11 @@ arrayConcatV = <function>
 vElemTy = <function>
 elemUnify = <function>
 fillSlots = <function>
+isConstNode = <function>
+buildThunk = <function>
+lazySlotSrc = <function>
+elemUnifyTy = <function>
+fillLazySlots = <function>
 evalArrayLit = <function>
 arithInstr = <function>
 emitArith = <function>
@@ -91,7 +96,7 @@ fvCombBinds = <function>
 combBindKeys = <function>
 paramBound = <function>
 fvOf = <function>
-isAllNative = <function>
+capIsSafe = <function>
 resolveCaps = <function>
 bindCaps = <function>
 bindBoxedParams = <function>
@@ -210,6 +215,8 @@ declare ptr @ham_closure_new(ptr, ptr)
 declare ptr @ham_array_map(ptr, ptr)
 declare ptr @ham_array_filter(ptr, ptr)
 declare %HamValue @ham_array_fold(ptr, %HamValue, ptr)
+declare ptr @ham_thunk_new(ptr, ptr)
+declare %HamValue @ham_force(%HamValue)
 declare %HamValue @ham_os_input()
 declare %HamValue @ham_os_read_file(ptr)
 declare %HamValue @ham_os_write_file(ptr, ptr)

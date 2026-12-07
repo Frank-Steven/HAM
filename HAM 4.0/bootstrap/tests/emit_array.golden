@@ -59,6 +59,11 @@ arrayConcatV = <function>
 vElemTy = <function>
 elemUnify = <function>
 fillSlots = <function>
+isConstNode = <function>
+buildThunk = <function>
+lazySlotSrc = <function>
+elemUnifyTy = <function>
+fillLazySlots = <function>
 evalArrayLit = <function>
 arithInstr = <function>
 emitArith = <function>
@@ -91,7 +96,7 @@ fvCombBinds = <function>
 combBindKeys = <function>
 paramBound = <function>
 fvOf = <function>
-isAllNative = <function>
+capIsSafe = <function>
 resolveCaps = <function>
 bindCaps = <function>
 bindBoxedParams = <function>
@@ -208,6 +213,8 @@ declare ptr @ham_closure_new(ptr, ptr)
 declare ptr @ham_array_map(ptr, ptr)
 declare ptr @ham_array_filter(ptr, ptr)
 declare %HamValue @ham_array_fold(ptr, %HamValue, ptr)
+declare ptr @ham_thunk_new(ptr, ptr)
+declare %HamValue @ham_force(%HamValue)
 declare %HamValue @ham_os_input()
 declare %HamValue @ham_os_read_file(ptr)
 declare %HamValue @ham_os_write_file(ptr, ptr)
@@ -252,36 +259,38 @@ ok13:
   %18 = load ptr, ptr %17
   %19 = getelementptr %HamValue, ptr %18, i64 1
   %20 = load %HamValue, ptr %19
-  %21 = extractvalue %HamValue %20, 1
-  %22 = add i64 %21, 3
-  %23 = call ptr @ham_array_new(i64 1)
-  %24 = getelementptr %HamArray, ptr %23, i32 0, i32 1
-  %25 = load ptr, ptr %24
-  %26 = insertvalue %HamValue undef, i32 1, 0
-  %27 = insertvalue %HamValue %26, i64 40, 1
-  %28 = getelementptr %HamValue, ptr %25, i64 0
-  store %HamValue %27, ptr %28
-  %29 = call ptr @ham_array_concat(ptr %0, ptr %23)
-  %30 = getelementptr %HamArray, ptr %29, i32 0, i32 0
-  %31 = load i64, ptr %30
-  %34 = icmp slt i64 3, 0
-  %35 = icmp sge i64 3, %31
-  %36 = or i1 %34, %35
-  br i1 %36, label %oob32, label %ok33
-oob32:
+  %21 = call %HamValue @ham_force(%HamValue %20)
+  %22 = extractvalue %HamValue %21, 1
+  %23 = add i64 %22, 3
+  %24 = call ptr @ham_array_new(i64 1)
+  %25 = getelementptr %HamArray, ptr %24, i32 0, i32 1
+  %26 = load ptr, ptr %25
+  %27 = insertvalue %HamValue undef, i32 1, 0
+  %28 = insertvalue %HamValue %27, i64 40, 1
+  %29 = getelementptr %HamValue, ptr %26, i64 0
+  store %HamValue %28, ptr %29
+  %30 = call ptr @ham_array_concat(ptr %0, ptr %24)
+  %31 = getelementptr %HamArray, ptr %30, i32 0, i32 0
+  %32 = load i64, ptr %31
+  %35 = icmp slt i64 3, 0
+  %36 = icmp sge i64 3, %32
+  %37 = or i1 %35, %36
+  br i1 %37, label %oob33, label %ok34
+oob33:
   call void @ham_trap(ptr @.str.1)
   unreachable
-ok33:
-  %37 = getelementptr %HamArray, ptr %29, i32 0, i32 1
-  %38 = load ptr, ptr %37
-  %39 = getelementptr %HamValue, ptr %38, i64 3
-  %40 = load %HamValue, ptr %39
-  %41 = extractvalue %HamValue %40, 1
-  %42 = add i64 %22, %41
-  %43 = getelementptr %HamArray, ptr %29, i32 0, i32 0
-  %44 = load i64, ptr %43
-  %45 = add i64 %42, %44
-  %46 = call i32 (ptr, ...) @printf(ptr @.fmt.d, i64 %45)
+ok34:
+  %38 = getelementptr %HamArray, ptr %30, i32 0, i32 1
+  %39 = load ptr, ptr %38
+  %40 = getelementptr %HamValue, ptr %39, i64 3
+  %41 = load %HamValue, ptr %40
+  %42 = call %HamValue @ham_force(%HamValue %41)
+  %43 = extractvalue %HamValue %42, 1
+  %44 = add i64 %23, %43
+  %45 = getelementptr %HamArray, ptr %30, i32 0, i32 0
+  %46 = load i64, ptr %45
+  %47 = add i64 %44, %46
+  %48 = call i32 (ptr, ...) @printf(ptr @.fmt.d, i64 %47)
   ret i32 0
 }
 "
