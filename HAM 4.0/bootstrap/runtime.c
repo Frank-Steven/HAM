@@ -29,6 +29,22 @@ typedef struct {
   HamValue *slots;     // HamValue[nslots]，键在编译期拆散为索引
 } HamComb;
 
+// 闭包：代码指针 + 捕获环境（捕获值装箱为 HamValue 数组）
+typedef struct {
+  void *fn;
+  HamArray *env;
+} HamClosure;
+
+typedef HamValue (*HamFn1)(HamArray *, HamValue);
+typedef HamValue (*HamFn2)(HamArray *, HamValue, HamValue);
+
+HamClosure *ham_closure_new(void *fn, HamArray *env) {
+  HamClosure *c = malloc(sizeof(HamClosure));
+  c->fn = fn;
+  c->env = env;
+  return c;
+}
+
 // ---- 终止 ----
 
 void ham_trap(const char *msg) {
@@ -103,6 +119,35 @@ HamArray *ham_array_concat(const HamArray *a, const HamArray *b) {
   memcpy(r->slots, a->slots, (size_t)a->len * sizeof(HamValue));
   memcpy(r->slots + a->len, b->slots, (size_t)b->len * sizeof(HamValue));
   return r;
+}
+
+// 高阶内建：闭包按 boxed 约定回调（fn(env, elem) / fn(env, acc, elem)）
+
+HamArray *ham_array_map(const HamArray *a, const HamClosure *c) {
+  HamFn1 f = (HamFn1)c->fn;
+  HamArray *r = ham_array_new(a->len);
+  for (long long i = 0; i < a->len; i++) r->slots[i] = f(c->env, a->slots[i]);
+  return r;
+}
+
+// 谓词结果为 Bool（tag 4）payload 非 0 时保留；收缩 len（多余槽位泄漏）
+HamArray *ham_array_filter(const HamArray *a, const HamClosure *c) {
+  HamFn1 f = (HamFn1)c->fn;
+  HamArray *r = ham_array_new(a->len);
+  long long n = 0;
+  for (long long i = 0; i < a->len; i++) {
+    HamValue p = f(c->env, a->slots[i]);
+    if (p.tag == 4 && p.payload) r->slots[n++] = a->slots[i];
+  }
+  r->len = n;
+  return r;
+}
+
+HamValue ham_array_fold(const HamArray *a, HamValue init, const HamClosure *c) {
+  HamFn2 f = (HamFn2)c->fn;
+  HamValue acc = init;
+  for (long long i = 0; i < a->len; i++) acc = f(c->env, acc, a->slots[i]);
+  return acc;
 }
 
 HamComb *ham_comb_new(long long nslots) {

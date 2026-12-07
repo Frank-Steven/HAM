@@ -120,6 +120,10 @@ needRuntime = st =>
                   "declare ptr @ham_array_new(i64)\n" +
                   "declare ptr @ham_array_concat(ptr, ptr)\n" +
                   "declare ptr @ham_comb_new(i64)\n" +
+                  "declare ptr @ham_closure_new(ptr, ptr)\n" +
+                  "declare ptr @ham_array_map(ptr, ptr)\n" +
+                  "declare ptr @ham_array_filter(ptr, ptr)\n" +
+                  "declare %HamValue @ham_array_fold(ptr, %HamValue, ptr)\n" +
                   "declare %HamValue @ham_os_input()\n" +
                   "declare %HamValue @ham_os_read_file(ptr)\n" +
                   "declare %HamValue @ham_os_write_file(ptr, ptr)\n" +
@@ -626,6 +630,9 @@ callNative = (st, f, args) =>
   else if (f.name == "arrConcat")
     (if ((args[0].tag == "harr") && (args[1].tag == "harr")) arrayConcatV(st, args[0], args[1])
      else { st = stEmit(st, "; ERROR: Array.concat 需要两个数组"), v = emptyV })
+  else if (f.name == "arrMap") arrHOF(st, args, "map")
+  else if (f.name == "arrFilter") arrHOF(st, args, "filter")
+  else if (f.name == "arrFold") arrHOF(st, args, "fold")
   else if (f.name == "random")
     let { st1 = needRand(st) } in
     let { r1 = stEmitVal(st1, "call i32 @rand()") } in
@@ -697,13 +704,30 @@ compileCall = (st, fn, args) =>
   else
     { st = stEmit(ao.st, "; ERROR: 递归函数需要 -> 返回值类型标注"), v = emptyV }
 
+// 捕获值是否可安全嵌入编译期（常量文本/编译期组合）
+capIsCompileTime = v =>
+  if (v.tag == "opnd") v.text[0] != '%'
+  else if (v.tag == "comb") Array.fold(v.items, true, (ok, it) => ok && capIsCompileTime(it.value))
+  else member(v.tag, ["strc", "charc", "empty"])
+
+// 普通编译函数（compileCall 路径）不支持捕获运行时值：检出即 ERROR，防止跨函数非法 SSA 引用
+checkRuntimeCaps <- (st, caps, i) =>
+  if (i >= Array.length(caps)) st
+  else checkRuntimeCaps(
+    if (capIsCompileTime(caps[i].value)) st
+    else stEmit(st, "; ERROR: 普通编译函数暂不支持捕获运行时值（" + caps[i].name + "），请显式传参"),
+    caps, i + 1)
+
 compileNewFn = (st, fn, args, opnds, sig) =>
-  let { fnName = "ham_" + str(st.fnCounter) } in
+  let { capNames = fvOf(fn.body, paramBound(fn.params), []) } in
+  let { rc = resolveCaps(st, fn.env, capNames, 0, []) } in
+  let { stG = checkRuntimeCaps(rc.st, rc.caps, 0) } in
+  let { fnName = "ham_" + str(stG.fnCounter) } in
   let { paramTys = Array.map(opnds, o => o.ty) } in
   let { retKnown = (fn.ret != "") } in
   let { retTy = if (retKnown) catNameToTy(fn.ret) else "i64" } in
-  let { st1 = st <| { fnCounter = st.fnCounter + 1,
-                      compiled = st.compiled + [{ cloId = fn.id, sig = sig, name = fnName,
+  let { st1 = stG <| { fnCounter = stG.fnCounter + 1,
+                      compiled = stG.compiled + [{ cloId = fn.id, sig = sig, name = fnName,
                                                   retTy = retTy, paramTys = paramTys,
                                                   retKnown = retKnown }] } } in
   // 新函数上下文：out/counter/label 独立，编译完恢复父上下文
@@ -751,6 +775,197 @@ finishFn = (st, cloId, sig, res, retTy, retKnown) =>
                   else c) },
             "ret " + res.ty + " " + res.text),
       retTy = res.ty }
+
+// ---- 自由变量分析（闭包捕获，编译期 AST 遍历）----
+
+fvIdent = (name, bound, acc) =>
+  if (member(name, bound)) acc
+  else if (member(name, acc)) acc
+  else acc + [name]
+
+fvList <- (nodes, bound, i, acc) =>
+  if (i >= Array.length(nodes)) acc
+  else fvList(nodes, bound, i + 1, fvOf(nodes[i], bound, acc))
+
+// 组合字面量：键按顺序绑定，后面的值可见前面的键（<- 可见自身）
+fvCombBinds <- (binds, bound, i, acc) =>
+  if (i >= Array.length(binds)) acc
+  else
+    let { visB = if (binds[i].rec) bound + [binds[i].key] else bound } in
+    let { acc1 = fvOf(binds[i].value, visB, acc) } in
+    fvCombBinds(binds, bound + [binds[i].key], i + 1, acc1)
+
+combBindKeys = binds => Array.map(binds, b => b.key)
+
+// lambda 形参的绑定集：名字 + 解构键
+paramBound = params => Array.fold(params, [], (acc, p) => acc + [p.name] + p.keys)
+
+fvOf = (node, bound, acc) =>
+  if (node.kind == "ident") fvIdent(node.name, bound, acc)
+  else if (node.kind == "lambda") fvOf(node.body, bound + paramBound(node.params), acc)
+  else if (node.kind == "call") fvList(node.args, bound, 0, fvOf(node.func, bound, acc))
+  else if (node.kind == "comb") fvCombBinds(node.binds, bound, 0, acc)
+  else if (node.kind == "let")
+    fvOf(node.body, bound + combBindKeys(node.comb.binds), fvOf(node.comb, bound, acc))
+  else if (node.kind == "binary")
+    (if (node.op == "where")
+       let { rk = if (node.rhs.kind == "comb") combBindKeys(node.rhs.binds) else [] } in
+       fvOf(node.lhs, bound + rk, fvOf(node.rhs, bound, acc))
+     else fvOf(node.rhs, bound, fvOf(node.lhs, bound, acc)))
+  else if (node.kind == "unary") fvOf(node.operand, bound, acc)
+  else if (node.kind == "if")
+    fvOf(node.els, bound, fvOf(node.then, bound, fvOf(node.cond, bound, acc)))
+  else if (node.kind == "project") fvOf(node.obj, bound, acc)
+  else if (node.kind == "index") fvOf(node.idx, bound, fvOf(node.obj, bound, acc))
+  else if (node.kind == "array") fvList(node.items, bound, 0, acc)
+  else if (node.kind == "struct") fvList(node.items, bound, 0, acc)
+  else if (node.kind == "enum") fvList(node.items, bound, 0, acc)
+  else acc
+
+// ---- 闭包的 boxed 编译（Array.map/filter/fold 高阶内建）----
+// 约定：%HamValue @ham_N(ptr %env, %HamValue %p0 [, %HamValue %p1])
+// 捕获环境在调用点装箱为 HamArray，函数入口逐槽位拆出绑定
+
+// 解析自由变量为捕获表：
+// - 惰性声明先在调用点求值（副作用/SSA 落在正确的函数上下文），再捕获
+// - native、闭包（经 compiled 注册表调用）、纯 native 组合：编译期全局可达，不捕获
+isAllNative <- (items, i) =>
+  if (i >= Array.length(items)) true
+  else if (items[i].value.tag == "native") isAllNative(items, i + 1)
+  else false
+
+resolveCaps <- (st, envId, names, i, acc) =>
+  if (i >= Array.length(names)) { st = st, caps = acc }
+  else
+    let { v = envLookup(st, envId, names[i]) } in
+    (if (v == {})
+       let { idx = lastDeclIdx(st.lazy, names[i], 0, 0 - 1) } in
+       if (idx < 0) resolveCaps(st, envId, names, i + 1, acc)
+       else
+         let { r = lookupLazy(st, names[i]) } in
+         if ((r.v.tag == "clos") || (r.v.tag == "native") ||
+             ((r.v.tag == "comb") && isAllNative(r.v.items, 0)))
+           resolveCaps(r.st, envId, names, i + 1, acc)
+         else
+           resolveCaps(r.st, envId, names, i + 1, acc + [{ name = names[i], value = r.v }])
+     else if ((v.tag == "native") || (v.tag == "clos") ||
+              ((v.tag == "comb") && isAllNative(v.items, 0)))
+       resolveCaps(st, envId, names, i + 1, acc)
+     else
+       resolveCaps(st, envId, names, i + 1, acc + [{ name = names[i], value = v }]))
+
+// 从 %env 逐槽位拆出捕获并绑定（comb 捕获恢复键表语义）
+bindCaps <- (st, envId, caps, slots, i) =>
+  if (i >= Array.length(caps)) st
+  else
+    let { c = caps[i] } in
+    let { se = stEmitVal(st, "getelementptr %HamValue, ptr " + slots + ", i64 " + str(i)) } in
+    let { hv = stEmitVal(se.st, "load %HamValue, ptr " + se.name) } in
+    let { b = if (c.value.tag == "comb")
+                let { p = stEmitVal(hv.st, "extractvalue %HamValue " + hv.name + ", 1") } in
+                let { s = stEmitVal(p.st, "inttoptr i64 " + p.name + " to ptr") } in
+                { st = s.st,
+                  v = hcombV(s.name,
+                             Array.map(c.value.items, it => it.key),
+                             Array.map(c.value.items, it => vElemTy(it.value))) }
+              else if (vElemTy(c.value) == "") { st = hv.st, v = hvalV(hv.name) }
+              else unboxFromHv(hv.st, hv.name, vElemTy(c.value)) } in
+    bindCaps(envDefine(b.st, envId, c.name, b.v), envId, caps, slots, i + 1)
+
+// boxed 形参：map/filter 的 p0 为元素，fold 的 p0/p1 为累加器/元素
+bindBoxedParams <- (st, envId, params, conv, elemTy, accTy, i) =>
+  if (i >= Array.length(params)) st
+  else
+    let { ty = if ((i == 1) || ((i == 0) && (conv != "fold"))) elemTy else accTy } in
+    let { b = if (ty == "") { st = st, v = hvalV("%p" + str(i)) }
+              else unboxFromHv(st, "%p" + str(i), ty) } in
+    bindBoxedParams(envDefine(b.st, envId, params[i].name, b.v), envId,
+                    params, conv, elemTy, accTy, i + 1)
+
+checkFoldTy = (st, v, accTy) =>
+  if (accTy == "") st
+  else if (vElemTy(v) == accTy) st
+  else stEmit(st, "; ERROR: fold 累加器类型不一致（" + accTy + " 与 " + vElemTy(v) + "）")
+
+compileClosureFn = (st, fn, conv, elemTy, accTy) =>
+  let { sig = "B:" + conv } in
+  let { capNames = fvOf(fn.body, paramBound(fn.params), []) } in
+  let { rc = resolveCaps(st, fn.env, capNames, 0, []) } in
+  let { hit = findCompiled(rc.st.compiled, fn.id, sig) } in
+  if (hit == {}) compileClosureNew(rc.st, fn, conv, sig, rc, elemTy, accTy)
+  else { st = rc.st, name = hit.name, caps = rc.caps, elemOut = hit.elemOut }
+
+compileClosureNew = (st, fn, conv, sig, rc, elemTy, accTy) =>
+  let { fnName = "ham_" + str(st.fnCounter) } in
+  let { st1 = st <| { fnCounter = st.fnCounter + 1,
+                      compiled = st.compiled + [{ cloId = fn.id, sig = sig,
+                        name = fnName, retTy = "%HamValue", paramTys = [],
+                        retKnown = true, elemOut = "" }] } } in
+  let { st2 = st1 <| { out = "", counter = 0, curLabel = "entry" } } in
+  let { e = envNew(st2, fn.env) } in
+  let { sp = stEmitVal(e.st, "getelementptr %HamArray, ptr %env, i32 0, i32 1") } in
+  let { sl = stEmitVal(sp.st, "load ptr, ptr " + sp.name) } in
+  let { stB = bindCaps(sl.st, e.id, rc.caps, sl.name, 0) } in
+  let { stP = bindBoxedParams(stB, e.id, fn.params, conv, elemTy, accTy, 0) } in
+  let { bodyR = evalE(stP, e.id, fn.body) } in
+  let { stV = if (conv == "fold") checkFoldTy(bodyR.st, bodyR.v, accTy) else bodyR.st } in
+  let { bx = box(stV, bodyR.v) } in
+  let { stR = stEmit(bx.st, "ret %HamValue " + bx.text) } in
+  // 回填 elemOut（map 结果元素类型推断）
+  let { stU = stR <| { compiled = Array.map(stR.compiled, c =>
+        if ((c.cloId == fn.id) && (c.sig == sig))
+          { cloId = c.cloId, sig = c.sig, name = c.name, retTy = c.retTy,
+            paramTys = c.paramTys, retKnown = c.retKnown, elemOut = vElemTy(bodyR.v) }
+        else c) } } in
+  let { argText = if (conv == "fold") "ptr %env, %HamValue %p0, %HamValue %p1"
+                  else "ptr %env, %HamValue %p0" } in
+  let { fnText = "define %HamValue @" + fnName + "(" + argText + ") {\nentry:\n" +
+                 stU.out + "}\n\n" } in
+  let { st8 = stU <| { out = st1.out, counter = st1.counter, curLabel = st1.curLabel,
+                       funcs = stU.funcs + fnText } } in
+  { st = st8, name = fnName, caps = rc.caps, elemOut = vElemTy(bodyR.v) }
+
+// 调用点物化闭包：捕获值装箱进 HamArray，组 HamClosure
+buildClosure = (st, fnName, caps) =>
+  let { st1 = needRuntime(st) } in
+  let { n = stEmitVal(st1, "call ptr @ham_array_new(i64 " + str(Array.length(caps)) + ")") } in
+  let { sp = stEmitVal(n.st, "getelementptr %HamArray, ptr " + n.name + ", i32 0, i32 1") } in
+  let { sl = stEmitVal(sp.st, "load ptr, ptr " + sp.name) } in
+  let { vals = Array.map(caps, c => c.value) } in
+  let { filled = fillSlots(sl.st, vals, sl.name, 0, "?") } in
+  let { clo = stEmitVal(filled.st, "call ptr @ham_closure_new(ptr @" + fnName + ", ptr " + n.name + ")") } in
+  { st = clo.st, text = clo.name }
+
+arrHOF = (st, args, conv) =>
+  if ((args[0].tag != "harr") || (args[Array.length(args) - 1].tag != "clos"))
+    { st = stEmit(st, "; ERROR: Array." + conv + " 需要数组与函数"), v = emptyV }
+  else if (((conv == "fold") && (Array.length(args) != 3)) ||
+           ((conv != "fold") && (Array.length(args) != 2)))
+    { st = stEmit(st, "; ERROR: Array." + conv + " 实参数量不对"), v = emptyV }
+  else
+    let { fn = args[Array.length(args) - 1] } in
+    let { wantP = if (conv == "fold") 2 else 1 } in
+    (if (Array.length(fn.params) != wantP)
+       { st = stEmit(st, "; ERROR: Array." + conv + " 函数参数数量不匹配"), v = emptyV }
+     else
+       let { accTy = if (conv == "fold") vElemTy(args[1]) else "" } in
+       let { cc = compileClosureFn(st, fn, conv, args[0].elem, accTy) } in
+       let { cl = buildClosure(cc.st, cc.name, cc.caps) } in
+       finishHOF(cl.st, args[0], args, conv, cl.text, cc.elemOut, accTy))
+
+finishHOF = (st, arr, args, conv, clo, elemOut, accTy) =>
+  if (conv == "map")
+    let { r = stEmitVal(st, "call ptr @ham_array_map(ptr " + arr.ptr + ", ptr " + clo + ")") } in
+    { st = r.st, v = harrV(r.name, "", elemOut) }
+  else if (conv == "filter")
+    let { r = stEmitVal(st, "call ptr @ham_array_filter(ptr " + arr.ptr + ", ptr " + clo + ")") } in
+    { st = r.st, v = harrV(r.name, "", arr.elem) }
+  else
+    let { ib = box(st, args[1]) } in
+    let { r = stEmitVal(ib.st, "call %HamValue @ham_array_fold(ptr " + arr.ptr +
+          ", %HamValue " + ib.text + ", ptr " + clo + ")") } in
+    if (accTy == "") { st = r.st, v = hvalV(r.name) }
+    else unboxFromHv(r.st, r.name, accTy)
 
 callValue = (st, fn, args) =>
   if (fn.tag == "empty") { st = st, v = emptyV }
@@ -1047,7 +1262,10 @@ compile = (src, entry) =>
   let { stC = envDefine(stB, 0, "Array", combV([
         { key = "at", value = nativeV("arrAt", {}) },
         { key = "length", value = nativeV("arrLen", {}) },
-        { key = "concat", value = nativeV("arrConcat", {}) }])) } in
+        { key = "concat", value = nativeV("arrConcat", {}) },
+        { key = "map", value = nativeV("arrMap", {}) },
+        { key = "filter", value = nativeV("arrFilter", {}) },
+        { key = "fold", value = nativeV("arrFold", {}) }])) } in
   let { r = lookupLazy(stC, entry) } in
   assemble(r.st)
 

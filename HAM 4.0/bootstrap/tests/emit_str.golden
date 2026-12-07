@@ -80,9 +80,27 @@ findCompiled = <function>
 emitFnCall = <function>
 paramDeclsText = <function>
 compileCall = <function>
+capIsCompileTime = <function>
+checkRuntimeCaps = <function>
 compileNewFn = <function>
 bindFnParams = <function>
 finishFn = <function>
+fvIdent = <function>
+fvList = <function>
+fvCombBinds = <function>
+combBindKeys = <function>
+paramBound = <function>
+fvOf = <function>
+isAllNative = <function>
+resolveCaps = <function>
+bindCaps = <function>
+bindBoxedParams = <function>
+checkFoldTy = <function>
+compileClosureFn = <function>
+compileClosureNew = <function>
+buildClosure = <function>
+arrHOF = <function>
+finishHOF = <function>
 callValue = <function>
 evalIf = <function>
 branchIf = <function>
@@ -185,6 +203,10 @@ declare ptr @ham_char_to_str(i64)
 declare ptr @ham_array_new(i64)
 declare ptr @ham_array_concat(ptr, ptr)
 declare ptr @ham_comb_new(i64)
+declare ptr @ham_closure_new(ptr, ptr)
+declare ptr @ham_array_map(ptr, ptr)
+declare ptr @ham_array_filter(ptr, ptr)
+declare %HamValue @ham_array_fold(ptr, %HamValue, ptr)
 declare %HamValue @ham_os_input()
 declare %HamValue @ham_os_read_file(ptr)
 declare %HamValue @ham_os_write_file(ptr, ptr)
