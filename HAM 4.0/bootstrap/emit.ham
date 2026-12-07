@@ -262,6 +262,60 @@ combKeyIdx <- (keys, key, i) =>
   else if (keys[i] == key) i
   else combKeyIdx(keys, key, i + 1)
 
+// 统一为 hcomb：编译期组合先物化
+ensureHcomb = (st, v) =>
+  if (v.tag == "hcomb") { st = st, v = v }
+  else materializeComb(st, v)
+
+// ---- 运行时组合覆写（<| 的内存降级）----
+// 合并计划：保留 lhs 槽位顺序，同名键换 rhs 源，rhs 新键追加在尾部
+// plan 项 = { key, ty, from("l"|"r"), idx }：from 指示运行时从哪侧槽位拷贝
+
+overridePlan <- (aKeys, aTys, bKeys, bTys, i, acc) =>
+  if (i >= Array.length(aKeys)) appendNew(bKeys, bTys, aKeys, 0, acc)
+  else
+    let { j = combKeyIdx(bKeys, aKeys[i], 0) } in
+    (if (j < 0)
+       overridePlan(aKeys, aTys, bKeys, bTys, i + 1,
+                    acc + [{ key = aKeys[i], ty = aTys[i], from = "l", idx = i }])
+     else
+       overridePlan(aKeys, aTys, bKeys, bTys, i + 1,
+                    acc + [{ key = aKeys[i], ty = bTys[j], from = "r", idx = j }]))
+
+appendNew <- (bKeys, bTys, aKeys, i, acc) =>
+  if (i >= Array.length(bKeys)) acc
+  else if (combKeyIdx(aKeys, bKeys[i], 0) < 0)
+    appendNew(bKeys, bTys, aKeys, i + 1,
+              acc + [{ key = bKeys[i], ty = bTys[i], from = "r", idx = i }])
+  else appendNew(bKeys, bTys, aKeys, i + 1, acc)
+
+// 按计划逐槽位拷贝（种子期全量复制；唯一引用原地复用是后续优化）
+fillOverride <- (st, plan, asl, bsl, nsl, i) =>
+  if (i >= Array.length(plan)) st
+  else
+    let { p = plan[i] } in
+    let { src = if (p.from == "l") asl else bsl } in
+    let { se = stEmitVal(st, "getelementptr %HamValue, ptr " + src + ", i64 " + str(p.idx)) } in
+    let { hv = stEmitVal(se.st, "load %HamValue, ptr " + se.name) } in
+    let { de = stEmitVal(hv.st, "getelementptr %HamValue, ptr " + nsl + ", i64 " + str(i)) } in
+    let { st1 = stEmit(de.st, "store %HamValue " + hv.name + ", ptr " + de.name) } in
+    fillOverride(st1, plan, asl, bsl, nsl, i + 1)
+
+emitCombOverride = (st, lhs, rhs) =>
+  let { a = ensureHcomb(st, lhs) } in
+  let { b = ensureHcomb(a.st, rhs) } in
+  let { plan = overridePlan(a.v.keys, a.v.tys, b.v.keys, b.v.tys, 0, []) } in
+  let { st1 = needRuntime(b.st) } in
+  let { n = stEmitVal(st1, "call ptr @ham_comb_new(i64 " + str(Array.length(plan)) + ")") } in
+  let { asp = stEmitVal(n.st, "getelementptr %HamComb, ptr " + a.v.ptr + ", i32 0, i32 1") } in
+  let { asl = stEmitVal(asp.st, "load ptr, ptr " + asp.name) } in
+  let { bsp = stEmitVal(asl.st, "getelementptr %HamComb, ptr " + b.v.ptr + ", i32 0, i32 1") } in
+  let { bsl = stEmitVal(bsp.st, "load ptr, ptr " + bsp.name) } in
+  let { nsp = stEmitVal(bsl.st, "getelementptr %HamComb, ptr " + n.name + ", i32 0, i32 1") } in
+  let { nsl = stEmitVal(nsp.st, "load ptr, ptr " + nsp.name) } in
+  let { st2 = fillOverride(nsl.st, plan, asl.name, bsl.name, nsl.name, 0) } in
+  { st = st2, v = hcombV(n.name, Array.map(plan, p => p.key), Array.map(plan, p => p.ty)) }
+
 // ---- 操作数 ----
 
 isLitNum <- (s, i) =>
@@ -846,8 +900,8 @@ evalBinary = (st, envId, node) =>
     let { r = evalE(l.st, envId, node.rhs) } in
     if ((l.v.tag == "comb") && (r.v.tag == "comb"))
       { st = r.st, v = combV(l.v.items + r.v.items) }
-    else if ((l.v.tag == "hcomb") || (r.v.tag == "hcomb"))
-      { st = stEmit(r.st, "; ERROR: 运行时组合覆写暂不支持"), v = emptyV }
+    else if (member(l.v.tag, ["comb", "hcomb"]) && member(r.v.tag, ["comb", "hcomb"]))
+      emitCombOverride(r.st, l.v, r.v)
     else { st = stEmit(r.st, "; ERROR: seed 不支持值 <| 组合 的多面值"), v = emptyV }
   else if (op == "|>")
     let { l = evalE(st, envId, node.lhs) } in

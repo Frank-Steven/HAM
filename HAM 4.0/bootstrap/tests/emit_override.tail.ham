@@ -1,0 +1,7 @@
+// 测试主体：运行时组合覆写——hcomb <| comb 经 clone 计划换源覆写同名键、追加新键
+
+{ os } = import("os")
+src = "{ os } = import(\"os\")\nn = os.inputInt\npt = { x = n.value, y = 100 }\nupd = (c, k: Int) -> Int => let { c2 = c <| { y = k + 1, z = 7 } } in c2.x + c2.y + c2.z\nmain = os.output(upd(pt, n.value))\n"
+ir = compile(src, "main")
+ok = Array.length(ir) > 100
+main = os.writeFile("/tmp/ham_boot_emit_override.ll", ir)
