@@ -34,6 +34,7 @@ closV = (id, params, ret, body, env) => { tag = "clos", id = id, params = params
 hstrV = ptr => { tag = "hstr", ptr = ptr }
 harrV = (ptr, len, elem) => { tag = "harr", ptr = ptr, len = len, elem = elem }
 hvalV = text => { tag = "hval", text = text }
+hcombV = (ptr, keys, tys) => { tag = "hcomb", ptr = ptr, keys = keys, tys = tys }
 
 // ---- 编译器状态 ----
 // out = 当前函数的指令文本；curLabel = 当前基本块标签
@@ -107,7 +108,8 @@ needRuntime = st =>
                 types = st.types +
                   "%HamValue = type { i32, i64 }\n" +
                   "%HamString = type { i64, ptr }\n" +
-                  "%HamArray = type { i64, ptr }\n",
+                  "%HamArray = type { i64, ptr }\n" +
+                  "%HamComb = type { i64, ptr }\n",
                 decls = st.decls +
                   "declare ptr @ham_str_concat(ptr, ptr)\n" +
                   "declare i32 @ham_str_eq(ptr, ptr)\n" +
@@ -117,6 +119,7 @@ needRuntime = st =>
                   "declare ptr @ham_char_to_str(i64)\n" +
                   "declare ptr @ham_array_new(i64)\n" +
                   "declare ptr @ham_array_concat(ptr, ptr)\n" +
+                  "declare ptr @ham_comb_new(i64)\n" +
                   "declare %HamValue @ham_os_input()\n" +
                   "declare %HamValue @ham_os_read_file(ptr)\n" +
                   "declare %HamValue @ham_os_write_file(ptr, ptr)\n" +
@@ -240,6 +243,25 @@ combFind <- (items, key, i) =>
 
 combSet = (items, key, value) => items + [{ key = key, value = value }]
 
+// 编译期组合物化为运行时 HamComb（跨函数边界/数组元素时使用）：
+// 键在编译期拆散为槽位索引，槽位类型逐键记录供投影拆箱
+materializeComb = (st, c) =>
+  let { st1 = needRuntime(st) } in
+  let { n = stEmitVal(st1, "call ptr @ham_comb_new(i64 " + str(Array.length(c.items)) + ")") } in
+  let { sp = stEmitVal(n.st, "getelementptr %HamComb, ptr " + n.name + ", i32 0, i32 1") } in
+  let { sl = stEmitVal(sp.st, "load ptr, ptr " + sp.name) } in
+  let { vals = Array.map(c.items, it => it.value) } in
+  let { filled = fillSlots(sl.st, vals, sl.name, 0, "?") } in
+  { st = filled.st,
+    v = hcombV(n.name,
+               Array.map(c.items, it => it.key),
+               Array.map(c.items, it => vElemTy(it.value))) }
+
+combKeyIdx <- (keys, key, i) =>
+  if (i >= Array.length(keys)) 0 - 1
+  else if (keys[i] == key) i
+  else combKeyIdx(keys, key, i + 1)
+
 // ---- 操作数 ----
 
 isLitNum <- (s, i) =>
@@ -255,6 +277,9 @@ vToOpnd = (st, v) =>
   else if (v.tag == "charc") { st = st, text = str(code(v.c)), ty = "i8" }
   else if (v.tag == "hstr") { st = st, text = v.ptr, ty = "ptr" }
   else if (v.tag == "harr") { st = st, text = v.ptr, ty = "ptr" }
+  else if (v.tag == "hcomb") { st = st, text = v.ptr, ty = "ptr" }
+  else if (v.tag == "comb")
+    let { m = materializeComb(st, v) } in { st = m.st, text = m.v.ptr, ty = "ptr" }
   else { st = stEmit(st, "; ERROR: 该值无法作为操作数（" + v.tag + "）"), text = "0", ty = "i64" }
 
 promote = (st, o, ty) =>
@@ -641,13 +666,19 @@ compileNewFn = (st, fn, args, opnds, sig) =>
                           funcs = fin.st.funcs + fnText } } in
   emitFnCall(st8, findCompiled(st8.compiled, fn.id, sig), opnds)
 
-// 形参绑定为 SSA 占位符（%pN 编号参数名）；hstr/harr 实参保留语义 tag
+// 形参绑定为 SSA 占位符（%pN 编号参数名）；hstr/harr/comb 实参保留语义 tag
 bindFnParams <- (st, envId, params, args, opnds, i) =>
   if (i >= Array.length(params)) st
   else
     let { p = params[i] } in
     let { v = if (args[i].tag == "hstr") hstrV("%" + p.name)
               else if (args[i].tag == "harr") harrV("%" + p.name, "", args[i].elem)
+              else if (args[i].tag == "comb")
+                hcombV("%" + p.name,
+                       Array.map(args[i].items, it => it.key),
+                       Array.map(args[i].items, it => vElemTy(it.value)))
+              else if (args[i].tag == "hcomb")
+                hcombV("%" + p.name, args[i].keys, args[i].tys)
               else opndV("%" + p.name, opnds[i].ty) } in
     let { st1 = envDefine(st, envId, p.name, v) } in
     bindFnParams(st1, envId, params, args, opnds, i + 1)
@@ -815,6 +846,8 @@ evalBinary = (st, envId, node) =>
     let { r = evalE(l.st, envId, node.rhs) } in
     if ((l.v.tag == "comb") && (r.v.tag == "comb"))
       { st = r.st, v = combV(l.v.items + r.v.items) }
+    else if ((l.v.tag == "hcomb") || (r.v.tag == "hcomb"))
+      { st = stEmit(r.st, "; ERROR: 运行时组合覆写暂不支持"), v = emptyV }
     else { st = stEmit(r.st, "; ERROR: seed 不支持值 <| 组合 的多面值"), v = emptyV }
   else if (op == "|>")
     let { l = evalE(st, envId, node.lhs) } in
@@ -924,7 +957,7 @@ evalNeg = (st, v) =>
     let { r = stEmitVal(o.st, "fneg double " + o.text) } in { st = r.st, v = opndV(r.name, "double") }
   else { st = stEmit(o.st, "; ERROR: 取负只支持数值"), v = emptyV }
 
-// 投影：组合键；神谕函数捕获宿主组合；零参神谕投影即调用
+// 投影：组合键；hcomb 走运行时槽位 load；神谕函数捕获宿主组合；零参神谕投影即调用
 evalProject = (st, obj, key) =>
   if (obj.tag == "empty") { st = st, v = emptyV }
   else if (obj.tag == "comb")
@@ -935,7 +968,18 @@ evalProject = (st, obj, key) =>
       if (member(nv.name, ["input", "inputInt", "random"])) callValue(st, nv, [])
       else { st = st, v = nv }
     else { st = st, v = v }
-  else { st = st, v = emptyV }
+  else if (obj.tag == "hcomb")
+    let { idx = combKeyIdx(obj.keys, key, 0) } in
+    (if (idx < 0) { st = stEmit(st, "; ERROR: 组合无键 " + key), v = emptyV }
+     else
+       let { st1 = needRuntime(st) } in
+       let { sp = stEmitVal(st1, "getelementptr %HamComb, ptr " + obj.ptr + ", i32 0, i32 1") } in
+       let { sl = stEmitVal(sp.st, "load ptr, ptr " + sp.name) } in
+       let { se = stEmitVal(sl.st, "getelementptr %HamValue, ptr " + sl.name + ", i64 " + str(idx)) } in
+       let { hv = stEmitVal(se.st, "load %HamValue, ptr " + se.name) } in
+       if (obj.tys[idx] == "") { st = hv.st, v = hvalV(hv.name) }
+       else unboxFromHv(hv.st, hv.name, obj.tys[idx]))
+  else { st = stEmit(st, "; ERROR: 投影对象不是组合（" + obj.tag + "）"), v = emptyV }
 
 // ---- 入口与组装 ----
 

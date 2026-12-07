@@ -1,0 +1,7 @@
+// 测试主体：组合跨函数边界——materialize 为 HamComb，被编译函数内按槽位索引投影
+
+{ os } = import("os")
+src = "{ os } = import(\"os\")\nn = os.inputInt\npt = { x = n.value, y = 100 }\npick = (c, k: Int) -> Int => if (k > 0) c.x else c.y\nmain = os.output(pick(pt, n.value))\n"
+ir = compile(src, "main")
+ok = Array.length(ir) > 100
+main = os.writeFile("/tmp/ham_boot_emit_comb.ll", ir)

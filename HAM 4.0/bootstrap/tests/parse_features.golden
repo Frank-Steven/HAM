@@ -21,6 +21,7 @@ closV = <function>
 hstrV = <function>
 harrV = <function>
 hvalV = <function>
+hcombV = <function>
 st0 = { out = "", counter = 0, numGlobals = 0, globals = "", types = "", hasRuntime = false, decls = "", hasPrintf = false, hasScanfDecl = false, hasScanf = false, hasScanfInt = false, hasRand = false, funcs = "", fnCounter = 0, cloCounter = 0, envCounter = 0, envs = [{ id = 0, items = [], parent = -1 }], compiled = [], lazy = [], curLabel = "entry" }
 stEmit = <function>
 stFresh = <function>
@@ -50,6 +51,8 @@ envLookup = <function>
 envNew = <function>
 combFind = <function>
 combSet = <function>
+materializeComb = <function>
+combKeyIdx = <function>
 isLitNum = <function>
 vToOpnd = <function>
 promote = <function>
