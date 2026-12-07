@@ -1,0 +1,40 @@
+num = 42
+pi2 = 6.28
+greet = "ham"
+comb = { x = 1, y = 2 }
+broadcast = { x = 4, y = 5 }
+ext = { x = 1, y = 2, z = 3 }
+ovr = { x = 9, y = 2 }
+px = 1
+x = 1
+y = 2
+sumxy = 3
+inc = <function>
+sugared = <function>
+five = 5
+six = 6
+pipe = 4
+fact = <function>
+f5 = 120
+addxy = <function>
+s7 = 7
+typed = <function>
+t1 = 2
+Nums = (Int | Float)
+chk = true
+chk2 = false
+chk3 = true
+asv = 5
+whr = 30
+lt = 10
+arr = [1, 2, 3]
+a0 = 1
+al = 3
+am = [10, 20, 30]
+af = [2, 3]
+asum = 6
+acat = [1, 2, 3, 4]
+amod = [1, 9, 3]
+iffalse = 2
+gen = <function>
+g1 = 42

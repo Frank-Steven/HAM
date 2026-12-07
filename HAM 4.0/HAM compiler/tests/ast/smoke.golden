@@ -1,0 +1,155 @@
+unsafe Type <-
+  CombSetLit
+    : x
+      Ident Type
+    : y
+      Ident Type
+num =
+  Binary +
+    Int 41
+    Int 1
+neg =
+  Unary -
+    Ident num
+flag =
+  Binary ||
+    Binary &&
+      Unary !
+        Bool false
+      Bool true
+    Bool false
+sq =
+  Generic <>
+    T
+      Ident Num
+    Lambda
+      params
+        x
+          Ident T
+      ->
+        Ident Num
+      body
+        Binary *
+          Ident x
+          Ident x
+inc =
+  Lambda
+    params
+      x
+    body
+      Binary +
+        Ident x
+        Int 1
+addxy =
+  Lambda
+    params
+      {x, y}
+    body
+      Binary +
+        Ident x
+        Ident y
+two =
+  Call
+    Ident inc
+    Int 1
+three =
+  Call
+    Ident inc
+    Int 2
+piped =
+  Binary |>
+    Binary |>
+      Int 1
+      Ident inc
+    Ident inc
+comb =
+  CombLit
+    = a
+      Int 1
+    = b
+      Int 2
+proj =
+  Binary +
+    Project .a
+      Ident comb
+    Project .b
+      Ident comb
+{a, b} =
+  Ident comb
+arr =
+  ArrayLit
+    Int 1
+    Int 2
+    Int 3
+first =
+  Index []
+    Ident arr
+    Int 0
+cond =
+  If
+    Binary >
+      Ident proj
+      Int 2
+    String "big"
+    String "small"
+sugar =
+  Lambda
+    params
+      _
+    body
+      Binary +
+        Ident _
+        Int 1
+whr =
+  Binary where
+    Binary +
+      Ident proj
+      Int 1
+    CombLit
+      = proj
+        Int 10
+lt =
+  Let
+    CombLit
+      = x
+        Int 5
+    Binary *
+      Ident x
+      Int 2
+nums =
+  Binary |
+    Ident Int
+    Ident Float
+lessThan3 =
+  EnumSetLit
+    Int 0
+    Int 1
+    Int 2
+pointSet =
+  CombSetLit
+    : x
+      Ident Int
+    : y
+      Ident Int
+even =
+  CondSetLit {...|
+    Lambda
+      params
+        x
+          Ident Int
+      ->
+        Ident Bool
+      body
+        Binary ==
+          Binary %
+            Ident x
+            Int 2
+          Int 0
+check =
+  Binary is
+    Ident num
+    Ident Int
+bound =
+  Binary as
+    Ident num
+    Ident Int
