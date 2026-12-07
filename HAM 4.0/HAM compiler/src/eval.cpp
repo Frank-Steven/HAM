@@ -170,6 +170,15 @@ V Evaluator::evalProgram(const ast::Program& prog) {
 
 V Evaluator::eval(const ast::Expr& e, const EnvPtr& env) {
   g_stats.step();
+  // 深度护栏：无限递归（如 {} 沿递归扫描器传播）转为可诊断错误而非 bus error
+  if (++evalDepth_ > 1000000) {
+    --evalDepth_;
+    failAt(e.line, e.col, "eval: 递归深度超限（疑似 {} 传播导致的无限递归）");
+  }
+  struct DepthGuard {
+    unsigned& d;
+    ~DepthGuard() { --d; }
+  } guard{evalDepth_};
   return std::visit(
       [&](auto& node) -> V {
         using T = std::decay_t<decltype(node)>;

@@ -93,6 +93,7 @@ private:
                            const std::string& msg) const;
 
   IrBuilder* ir_ = nullptr; // 非空 = 编译模式
+  unsigned evalDepth_ = 0;  // eval 递归深度护栏
   EnvPtr compileEnv_;
   // 惰性声明表：键名 -> 声明栈（后者覆写前者），求值时弹出
   std::unordered_map<std::string, std::vector<const ast::Decl*>> lazyDecls_;
