@@ -236,3 +236,54 @@ pureOpen(pureInitial) // { log = Cons("open", Nil), state = Open }
 ```
 
 类型检查器只看到 `World`、`initial` 和操作的签名，不展开 `World` 的实现。仿射检查在编译期完成，运行时不需要检查令牌是否已使用。
+
+## 并发神谕
+
+并发计算可以做成神谕。actor 和 channel 由运行时提供，类型检查器只看签名。
+
+```ham3
+Actor: (M: Type) -> Type
+Channel: (A: Type) -> Type
+
+spawn: <S: Type, M: Type>(S, (S, M) -> S) -> Actor(M)
+actorSend: <M: Type>(Actor(M), M) -> Unit
+actorStop: <M: Type>(Actor(M)) -> Unit
+actorJoin: <M: Type>(Actor(M)) -> Unit
+
+channel: <A: Type>() -> { send: Channel(A), recv: Channel(A) }
+channelSend: <A: Type>(Channel(A), A) -> Unit
+channelRecv: <A: Type>(Channel(A)) -> A
+```
+
+`Actor(M)` 是 `actor` 句柄，`M` 是消息类型。`spawn(initial, handler)` 创建 `actor`，`handler` 是 `(状态, 消息) -> 新状态`。`actor` 的状态对外不可见，只能通过消息交互。
+
+每个 `actor` 的 `mailbox` 按发送顺序处理；跨 `actor` 没有全局顺序。`actorSend` 异步投递，`actorStop` 请求停止，`actorJoin` 等 `actor` 退出。
+
+`channel()` 返回发送端和接收端。`channelSend` 投递消息，`channelRecv` 阻塞等待。`Channel(A)` 是普通句柄，可以复制。多个生产者、多个消费者共享同一个 `channel`，唯一性由程序员保证。
+
+一个求和的 `actor`：
+
+```ham3
+SumMsg = choice { Add(Int), Get(Channel(Int)) }
+
+sumHandler: (Int, SumMsg) -> Int
+sumHandler = (total, @Add(n)) => total + n
+          <| (total, @Get(reply)) =>
+               let { u = channelSend(reply, total) } in total
+
+main: affine World(Running) -> affine World(Running)
+main = (w0) =>
+  let {
+    @{ send, recv } = channel(Int),
+    actor = spawn(0, sumHandler),
+    u1 = actorSend(actor, Add(1)),
+    u2 = actorSend(actor, Add(2)),
+    u3 = actorSend(actor, Get(send)),
+    total = channelRecv(recv)
+  } in
+  w0 |> print(show(total))
+```
+
+`send` 端点交给 `actor`，`recv` 留在主 `actor`。`channelRecv(recv)` 会阻塞，直到 `actor` 处理完前面的消息并回复。这里的并发只是计算：`worker` 只算总和，`print` 由主 `actor` 做。
+
+> 并发 IO 暂不讨论。那需要给每个 `actor` 分配独立的 `World` 令牌，还要定令牌怎么分配、状态索引怎么分叉。现在只保证并发计算的 API。
