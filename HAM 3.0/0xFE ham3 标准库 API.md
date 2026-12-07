@@ -150,12 +150,12 @@ Append(List(A)) = impl <A: Type> { append = appendList }
 
 ```ham3
 lengthList: <A: Type>(List(A)) -> Nat
-lengthVect: <A: Type, n: Nat>(Vect(n, A)) -> Nat
-lengthArray: <A: Type, n: Nat>(Array(n, A)) -> Nat
+lengthVect: <A: Type, n: erase Nat>(Vect(n, A)) -> Nat
+lengthArray: <A: Type, n: erase Nat>(Array(n, A)) -> Nat
 lengthString: (String) -> Nat
 
 headList: <A: Type>(List(A)) -> Maybe(A)
-headVect: <A: Type, n: Nat>(Vect(n, A)) -> Maybe(A)
+headVect: <A: Type, n: erase Nat>(Vect(n, A)) -> Maybe(A)
 
 tailList: <A: Type>(List(A)) -> Maybe(List(A))
 appendList: <A: Type>(List(A), List(A)) -> List(A)
@@ -198,7 +198,7 @@ Monad((A: Type) => Result(A, E)) = impl <E: Type> { flatMap = flatMapResult }
 `List`、`Maybe`、`Result`、`Vect(n)` 都有 `Applicative` 实例；`Vect` 在标准库里没有 `Monad`，但用户可以用对角线自己实现一个。具体函数：
 
 ```ham3
-mapVect: <A: Type, B: Type, n: Nat>((A) -> B, Vect(n, A)) -> Vect(n, B)
+mapVect: <A: Type, B: Type, n: erase Nat>((A) -> B, Vect(n, A)) -> Vect(n, B)
 mapResult: <A: Type, B: Type, E: Type>((A) -> B, Result(A, E)) -> Result(B, E)
 
 flatMapList: <A: Type, B: Type>((A) -> List(B), List(A)) -> List(B)
@@ -232,7 +232,7 @@ zipWithList: <A: Type, B: Type, C: Type>(
   (A, B) -> C, List(A), List(B)
 ) -> List(C)
 
-zipWithVect: <A: Type, B: Type, C: Type, n: Nat>(
+zipWithVect: <A: Type, B: Type, C: Type, n: erase Nat>(
   (A, B) -> C, Vect(n, A), Vect(n, B)
 ) -> Vect(n, C)
 ```
@@ -244,12 +244,12 @@ Vect: (Nat, Type) -> Type
 Vect <- (@Z, A) => choice { Nil }
      <| (@S(k), A) => choice { Cons(A, Vect(k, A)) }
 
-tailVect: <A: Type, n: Nat>(Vect(S(n), A)) -> Vect(n, A)
-index: <A: Type>(n: Nat, i: Fin(n), vec: Vect(n, A)) -> A
+tailVect: <A: Type, n: erase Nat>(Vect(S(n), A)) -> Vect(n, A)
+index: <A: Type>(n: erase Nat, i: Fin(n), vec: Vect(n, A)) -> A
 replicate: <A: Type>(n: Nat, A) -> Vect(n, A)
-appendVect: <A: Type>(n: Nat, m: Nat, Vect(n, A), Vect(m, A))
+appendVect: <A: Type>(n: erase Nat, m: erase Nat, Vect(n, A), Vect(m, A))
   -> Vect(plus(n, m), A)
-toList: <A: Type, n: Nat>(Vect(n, A)) -> List(A)
+toList: <A: Type, n: erase Nat>(Vect(n, A)) -> List(A)
 ```
 
 `length` 见 `Sized`，`head` 见 `Head`，`map` 见 `Functor`，`zipWith` 见 `Zip`。
@@ -275,11 +275,11 @@ integerToFin: (i: Int, n: Nat) -> Maybe(Fin(n))
 ```ham3
 Array: (Nat, Type) -> Type
 
-fromVect: <A: Type, n: Nat>(Vect(n, A)) -> Array(n, A)
-toVect: <A: Type, n: Nat>(Array(n, A)) -> Vect(n, A)
-at: <A: Type, n: Nat>(Fin(n), Array(n, A)) -> A
-modify: <A: Type, n: Nat>(Fin(n), A, Array(n, A)) -> Array(n, A)
-getAt: <A: Type>(n: Nat, i: Int, arr: Array(n, A)) -> Maybe(A)
+fromVect: <A: Type, n: erase Nat>(Vect(n, A)) -> Array(n, A)
+toVect: <A: Type, n: erase Nat>(Array(n, A)) -> Vect(n, A)
+at: <A: Type, n: erase Nat>(Fin(n), Array(n, A)) -> A
+modify: <A: Type, n: erase Nat>(Fin(n), A, Array(n, A)) -> Array(n, A)
+getAt: <A: Type>(n: erase Nat, i: Int, arr: Array(n, A)) -> Maybe(A)
 ```
 
 `length` 见 `Sized`。
@@ -543,9 +543,9 @@ pred: (Nat) -> Maybe(Nat)
 ## os
 
 ```ham3
-print: <S: Type, s: S>(String, World(s)) -> World(s)
-readLine: <S: Type, s: S>(World(s)) -> { line: String, next: World(s) }
-exit: <S: Type, s: S>(World(s)) -> World(Done)
+print: <S: Type, s: S>(String, affine World(s)) -> affine World(s)
+readLine: <S: Type, s: S>(affine World(s)) -> { line: String, next: affine World(s) }
+exit: <S: Type, s: S>(affine World(s)) -> affine World(Done)
 ```
 
 ## 运算符
