@@ -7,6 +7,8 @@ notStr = !""                   // true
 
 strIdx = "ham"[1]              // 'a'
 strLen = Array.length("ham")   // 3
+strCatC = "ha" + 'm'           // "ham"（String = Char[]，可拼字符）
+charCatS = 'H' + "am"          // "Ham"
 arrOob = [1, 2][10] == {}      // true（越界得 {}）
 strOob = "hi"[5] == {}         // true
 

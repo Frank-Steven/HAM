@@ -1,0 +1,7 @@
+// 文件神谕（eval 模式）：写入再读回，读取不存在的文件得 {}
+{ os } = import("os")
+os = os.writeFile("/tmp/ham_seed_io_test.txt", "bootstrap-ok")
+back = os.readFile("/tmp/ham_seed_io_test.txt")
+content = back.value                    // "bootstrap-ok"
+len = Array.length(content)             // 12
+missing = back.readFile("/tmp/ham_no_such_file_ham.txt").value == {}   // true

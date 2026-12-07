@@ -3,9 +3,11 @@
 #include "lexer.hpp"
 
 #include <cmath>
+#include <fstream>
 #include <functional>
 #include <iostream>
 #include <ostream>
+#include <sstream>
 
 namespace ham {
 
@@ -53,6 +55,8 @@ const char* nativeName(Native n) {
   case Native::OsInput: return "os.input";
   case Native::OsInputInt: return "os.inputInt";
   case Native::OsRandom: return "os.random";
+  case Native::OsReadFile: return "os.readFile";
+  case Native::OsWriteFile: return "os.writeFile";
   }
   return "<native>";
 }
@@ -520,6 +524,11 @@ V Evaluator::arith(TokenKind op, const V& a, const V& b, std::size_t line,
   if (op == TokenKind::Plus) {
     if (auto* x = std::get_if<std::string>(&a->v))
       if (auto* y = std::get_if<std::string>(&b->v)) return strVal(*x + *y);
+    // String = Char[]：字符串与字符可以互相拼接
+    if (auto* x = std::get_if<std::string>(&a->v))
+      if (auto* y = std::get_if<char>(&b->v)) return strVal(*x + *y);
+    if (auto* x = std::get_if<char>(&a->v))
+      if (auto* y = std::get_if<std::string>(&b->v)) return strVal(*x + *y);
     if (auto* x = std::get_if<ArrayV>(&a->v))
       if (auto* y = std::get_if<ArrayV>(&b->v)) {
         ArrayV out = *x;
@@ -808,6 +817,34 @@ V Evaluator::callNative(const FuncV& f, std::vector<V>& args, std::size_t line,
     }
     return advanceToken(f, std::move(val), line, col);
   }
+  case Native::OsReadFile: {
+    need(1);
+    auto* path = std::get_if<std::string>(&args[0]->v);
+    if (!path)
+      failAt(line, col, "type error: os.readFile 的参数必须是字符串路径");
+    if (ir_) failAt(line, col, "seed: 编译模式暂不支持文件神谕");
+    std::ifstream in(*path, std::ios::binary);
+    V val = emptyVal();
+    if (in) {
+      std::ostringstream ss;
+      ss << in.rdbuf();
+      val = strVal(ss.str());
+    }
+    return advanceToken(f, std::move(val), line, col);
+  }
+  case Native::OsWriteFile: {
+    need(2);
+    auto* path = std::get_if<std::string>(&args[0]->v);
+    auto* content = std::get_if<std::string>(&args[1]->v);
+    if (!path || !content)
+      failAt(line, col,
+             "type error: os.writeFile 的参数必须是（路径, 内容）两个字符串");
+    if (ir_) failAt(line, col, "seed: 编译模式暂不支持文件神谕");
+    std::ofstream out(*path, std::ios::binary | std::ios::trunc);
+    if (!out) failAt(line, col, "os.writeFile 无法打开文件: " + *path);
+    out << *content;
+    return advanceToken(f, emptyVal(), line, col);
+  }
   case Native::OsRandom: {
     need(0);
     V val;
@@ -874,6 +911,8 @@ V Evaluator::osComb() {
               {"input", nativeFn(Native::OsInput)},
               {"inputInt", nativeFn(Native::OsInputInt)},
               {"random", nativeFn(Native::OsRandom)},
+              {"readFile", nativeFn(Native::OsReadFile)},
+              {"writeFile", nativeFn(Native::OsWriteFile)},
               {"value", emptyVal()}};
   return makeVal(std::move(os));
 }

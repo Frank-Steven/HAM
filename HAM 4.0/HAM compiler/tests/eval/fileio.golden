@@ -1,0 +1,5 @@
+os = { output = <native>, input = <native>, inputInt = <native>, random = <native>, readFile = <native>, writeFile = <native>, value = {} }
+back = { output = <native>, input = <native>, inputInt = <native>, random = <native>, readFile = <native>, writeFile = <native>, value = "bootstrap-ok" }
+content = "bootstrap-ok"
+len = 12
+missing = true
