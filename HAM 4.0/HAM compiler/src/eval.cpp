@@ -9,6 +9,7 @@
 #include <iostream>
 #include <ostream>
 #include <sstream>
+#include <vector>
 
 namespace ham {
 
@@ -22,11 +23,13 @@ struct EvalStats {
   unsigned long long evalSteps = 0;
   unsigned long long combCmp = 0;
   unsigned long long arrCopies = 0;
+  unsigned long long maxDepth = 0;
   unsigned long long next = 200000000; // 每 2×10^8 步打印一次
   ~EvalStats() {
     if (on)
       std::cerr << "\n[eval-stats] evalSteps=" << evalSteps
-                << " combCmp=" << combCmp << " arrCopies=" << arrCopies << "\n";
+                << " combCmp=" << combCmp << " arrCopies=" << arrCopies
+                << " maxDepth=" << maxDepth << "\n";
   }
   void step() {
     if (!on) return;
@@ -60,6 +63,13 @@ struct TraceRing {
   }
 };
 TraceRing g_trace;
+
+// 完整求值栈记录（仅 HAM_EVAL_STATS=1）：深度护栏触发时全量写入文件，供环路结构分析
+std::vector<std::pair<std::size_t, std::size_t>> g_stack;
+void dumpStack() {
+  std::ofstream f("/tmp/eval_stack.txt");
+  for (auto& p : g_stack) f << p.first << ":" << p.second << "\n";
+}
 
 bool isNum(const V& v) {
   return std::holds_alternative<long long>(v->v) ||
@@ -193,15 +203,28 @@ V Evaluator::eval(const ast::Expr& e, const EnvPtr& env) {
   g_stats.step();
   if (g_stats.on) g_trace.push(e.line, e.col);
   // 深度护栏：无限递归（如 {} 沿递归扫描器传播）转为可诊断错误而非 bus error
-  if (++evalDepth_ > 1000000) {
+  // 上限由 HAM_EVAL_DEPTH 覆盖；默认 2000 万（解释执行自编译的惰性依赖链嵌套极深，
+  // 需配合 main.cpp 的大栈 pthread 使用）
+  static const unsigned depthLimit = [] {
+    const char* s = std::getenv("HAM_EVAL_DEPTH");
+    return s ? static_cast<unsigned>(std::strtoul(s, nullptr, 10)) : 20000000u;
+  }();
+  if (++evalDepth_ > depthLimit) {
     --evalDepth_;
     g_trace.dump();
+    dumpStack();
     failAt(e.line, e.col, "eval: 递归深度超限（疑似 {} 传播导致的无限递归）");
   }
+  if (g_stats.on && evalDepth_ > g_stats.maxDepth) g_stats.maxDepth = evalDepth_;
   struct DepthGuard {
     unsigned& d;
-    ~DepthGuard() { --d; }
-  } guard{evalDepth_};
+    bool traced;
+    ~DepthGuard() {
+      --d;
+      if (traced) g_stack.pop_back();
+    }
+  } guard{evalDepth_, g_stats.on};
+  if (g_stats.on) g_stack.emplace_back(e.line, e.col);
   return std::visit(
       [&](auto& node) -> V {
         using T = std::decay_t<decltype(node)>;

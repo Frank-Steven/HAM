@@ -6,6 +6,7 @@
 
 #include <cstdlib>
 #include <fstream>
+#include <pthread.h>
 #include <iostream>
 #include <sstream>
 #include <string>
@@ -29,7 +30,7 @@ void printUsage(const char* argv0) {
 
 } // namespace
 
-int main(int argc, char** argv) {
+int realMain(int argc, char** argv) {
   if (argc < 2) {
     printUsage(argv[0]);
     return 1;
@@ -126,4 +127,40 @@ int main(int argc, char** argv) {
     std::cerr << "error: " << e.what() << "\n";
     return 1;
   }
+}
+
+namespace {
+struct MainArgs {
+  int argc;
+  char** argv;
+  int rc = 1;
+};
+void* runMain(void* p) {
+  auto* a = static_cast<MainArgs*>(p);
+  a->rc = realMain(a->argc, a->argv);
+  return nullptr;
+}
+} // namespace
+
+// 主线程栈在 macOS 上限 512MB，不足以支撑解释执行自编译的深度嵌套；
+// 改在 12GB 栈的 pthread 上运行（虚拟保留，按触页提交，可用 HAM_EVAL_STACK 覆盖）
+int main(int argc, char** argv) {
+  size_t stackSize = 12ULL << 30;
+  if (const char* s = std::getenv("HAM_EVAL_STACK")) {
+    stackSize = static_cast<size_t>(std::strtoull(s, nullptr, 0));
+  }
+  pthread_attr_t attr;
+  if (pthread_attr_init(&attr) == 0) {
+    if (pthread_attr_setstacksize(&attr, stackSize) == 0) {
+      pthread_t th;
+      MainArgs args{argc, argv};
+      if (pthread_create(&th, &attr, &runMain, &args) == 0) {
+        pthread_join(th, nullptr);
+        pthread_attr_destroy(&attr);
+        return args.rc;
+      }
+    }
+    pthread_attr_destroy(&attr);
+  }
+  return realMain(argc, argv);
 }
