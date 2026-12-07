@@ -1,0 +1,35 @@
+// hamc smoke 测试：覆盖种子子集的主要语法
+
+unsafe Type <- { x: Type, y: Type }
+
+num = 41 + 1
+neg = -num
+flag = !false && true || false
+
+sq = <T: Num>(x: T) -> Num => x * x
+inc = x => x + 1
+addxy = ({ x, y }) => x + y
+
+two = inc $ (1)
+three = inc(2)
+piped = 1 |> inc |> inc
+
+comb = { a = 1, b = 2 }
+proj = comb.a + comb.b
+{ a, b } = comb
+
+arr = [1, 2, 3]
+first = arr[0]
+
+cond = if (proj > 2) "big" else "small"
+sugar = `_ + 1`
+whr = proj + 1 where { proj = 10 }
+lt = let { x = 5 } in x * 2
+
+nums = Int | Float
+lessThan3 = { 0, 1, 2 }
+pointSet = { x: Int, y: Int }
+even = {...| (x: Int) -> Bool => x % 2 == 0 }
+
+check = num is Int
+bound = num as Int
