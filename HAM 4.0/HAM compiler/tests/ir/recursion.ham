@@ -1,5 +1,6 @@
 // IR golden：<- 递归函数编译为 LLVM 函数，体内自引用发射递归 call（回边）
+// 输入用 inputInt 而非 random：ir 模式的 golden 还会被编译执行，递归深度须可控
 { os } = import("os")
 fact <- (n: Int) -> Int => if (n <= 1) 1 else n * fact(n - 1)
-os = os.random
+os = os.inputInt
 main = os.output(fact(os.value))

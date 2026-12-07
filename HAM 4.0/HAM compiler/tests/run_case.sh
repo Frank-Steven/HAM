@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
 # 单个测试用例的驱动脚本
-# 用法: run_case.sh <hamc 路径> <eval|ast|tokens|error> <用例.ham> <golden 文件>
+# 用法: run_case.sh <hamc 路径> <eval|ast|tokens|ir|run|error> <用例.ham> <golden 文件>
 #
 # - eval/ast/tokens: 期望退出码为 0，stdout 与 golden 完全一致
+# - ir:              发射的 IR 与 golden 完全一致，且 golden IR 能经 clang 链接、
+#                    运行退出码为 0（允许随机性，不校验 stdout；可用 .stdin 喂输入）
 # - error:           --eval 与 --emit=- 各跑一遍，至少一个非零退出，
 #                    且某一模式的输出包含 golden 中的每一行（子串匹配）
 set -u
@@ -24,15 +26,37 @@ case "$MODE" in
     fi
     ;;
   ir)
-    out=$("$HAMC" "$CASE" --emit=- 2>&1)
+    tmpdir=$(mktemp -d)
+    trap 'rm -rf "$tmpdir"' EXIT
+    out=$("$HAMC" "$CASE" --emit="$tmpdir/a.ll" 2>&1)
     code=$?
     if [ "$code" -ne 0 ]; then
       echo "FAIL(退出码 $code): $CASE"
       echo "$out"
       exit 1
     fi
-    if ! diff -u "$GOLDEN" <(printf '%s\n' "$out"); then
+    if ! diff -u "$GOLDEN" "$tmpdir/a.ll"; then
       echo "FAIL(输出与 golden 不一致): $CASE"
+      exit 1
+    fi
+    # golden 的 IR 也要能编译运行：clang 链接后执行，要求退出码为 0
+    # （ir 用例允许含随机性，不校验 stdout；可用同名 .stdin 文件喂输入）
+    err=$(clang -Wno-override-module "$tmpdir/a.ll" -o "$tmpdir/a.out" 2>&1)
+    code=$?
+    if [ "$code" -ne 0 ]; then
+      echo "FAIL(golden IR 链接失败，退出码 $code): $CASE"
+      echo "$err"
+      exit 1
+    fi
+    stdin_file="${CASE%.ham}.stdin"
+    if [ -f "$stdin_file" ]; then
+      "$tmpdir/a.out" < "$stdin_file" > /dev/null
+    else
+      "$tmpdir/a.out" > /dev/null
+    fi
+    code=$?
+    if [ "$code" -ne 0 ]; then
+      echo "FAIL(golden IR 运行失败，退出码 $code): $CASE"
       exit 1
     fi
     ;;
