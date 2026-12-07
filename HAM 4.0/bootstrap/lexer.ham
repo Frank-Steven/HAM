@@ -88,22 +88,35 @@ matchOp = (src, i) =>
 
 tok = (kind, text) => { kind = kind, text = text }
 
-lex <- (src, i, acc) =>
-  if (i >= Array.length(src)) acc
-  else if (isHSpace(src[i])) lex(src, i + 1, acc)
-  else if (src[i] == '\n') lex(src, i + 1, acc + [tok("newline", "")])
-  else if (substr(src, i, 2) == "//") lex(src, skipComment(src, i), acc)
+// 分块累积：pending 攒满 64 个再并入 acc。
+// 逐元素 acc + [t] 会让递归栈上每一帧都持有一代数组拷贝（O(n²) 内存与拷贝）
+pushTok = (acc, pending, t) =>
+  if (Array.length(pending) >= 64) { acc = acc + pending + [t], pending = [] }
+  else { acc = acc, pending = pending + [t] }
+
+lex <- (src, i, acc, pending) =>
+  if (i >= Array.length(src)) acc + pending
+  else if (isHSpace(src[i])) lex(src, i + 1, acc, pending)
+  else if (src[i] == '\n')
+    let { p = pushTok(acc, pending, tok("newline", "")) } in lex(src, i + 1, p.acc, p.pending)
+  else if (substr(src, i, 2) == "//") lex(src, skipComment(src, i), acc, pending)
   else if (isAlpha(src[i]))
-    let { r = scanIdent(src, i, "") } in lex(src, r.i, acc + [tok("ident", r.text)])
+    let { r = scanIdent(src, i, "") } in
+    let { p = pushTok(acc, pending, tok("ident", r.text)) } in lex(src, r.i, p.acc, p.pending)
   else if (isDigit(src[i]))
-    let { r = scanNumber(src, i) } in lex(src, r.i, acc + [tok(r.kind, r.text)])
+    let { r = scanNumber(src, i) } in
+    let { p = pushTok(acc, pending, tok(r.kind, r.text)) } in lex(src, r.i, p.acc, p.pending)
   else if (src[i] == '"')
-    let { r = scanString(src, i + 1, "") } in lex(src, r.i, acc + [tok("string", r.text)])
+    let { r = scanString(src, i + 1, "") } in
+    let { p = pushTok(acc, pending, tok("string", r.text)) } in lex(src, r.i, p.acc, p.pending)
   else if (src[i] == '\'')
-    let { r = scanChar(src, i + 1) } in lex(src, r.i, acc + [tok("char", r.text)])
+    let { r = scanChar(src, i + 1) } in
+    let { p = pushTok(acc, pending, tok("char", r.text)) } in lex(src, r.i, p.acc, p.pending)
   else
     let { o = matchOp(src, i) } in
-    if (o == "") lex(src, i + 1, acc + [tok("bad", "" + src[i])])
-    else lex(src, i + Array.length(o), acc + [tok("op", o)])
+    if (o == "")
+      let { p = pushTok(acc, pending, tok("bad", "" + src[i])) } in lex(src, i + 1, p.acc, p.pending)
+    else
+      let { p = pushTok(acc, pending, tok("op", o)) } in lex(src, i + Array.length(o), p.acc, p.pending)
 
-tokenize = src => lex(src, 0, [])
+tokenize = src => lex(src, 0, [], [])

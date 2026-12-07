@@ -3,6 +3,7 @@
 #include "lexer.hpp"
 
 #include <cmath>
+#include <cstdlib>
 #include <fstream>
 #include <functional>
 #include <iostream>
@@ -14,6 +15,30 @@ namespace ham {
 namespace {
 
 std::string fmtDouble(double x); // 定义在文件后部
+
+// eval 步数统计（HAM_EVAL_STATS=1 启用）：定位 bootstrap 自编译的性能热点
+struct EvalStats {
+  bool on = std::getenv("HAM_EVAL_STATS") != nullptr;
+  unsigned long long evalSteps = 0;
+  unsigned long long combCmp = 0;
+  unsigned long long arrCopies = 0;
+  unsigned long long next = 200000000; // 每 2×10^8 步打印一次
+  ~EvalStats() {
+    if (on)
+      std::cerr << "\n[eval-stats] evalSteps=" << evalSteps
+                << " combCmp=" << combCmp << " arrCopies=" << arrCopies << "\n";
+  }
+  void step() {
+    if (!on) return;
+    ++evalSteps;
+    if (evalSteps >= next) {
+      std::cerr << "[eval-stats] evalSteps=" << evalSteps
+                << " combCopies=" << arrCopies << "\n";
+      next += 200000000;
+    }
+  }
+};
+EvalStats g_stats;
 
 bool isNum(const V& v) {
   return std::holds_alternative<long long>(v->v) ||
@@ -144,6 +169,7 @@ V Evaluator::evalProgram(const ast::Program& prog) {
 }
 
 V Evaluator::eval(const ast::Expr& e, const EnvPtr& env) {
+  g_stats.step();
   return std::visit(
       [&](auto& node) -> V {
         using T = std::decay_t<decltype(node)>;
@@ -538,6 +564,7 @@ V Evaluator::arith(TokenKind op, const V& a, const V& b, std::size_t line,
       if (auto* y = std::get_if<std::string>(&b->v)) return strVal(*x + *y);
     if (auto* x = std::get_if<ArrayV>(&a->v))
       if (auto* y = std::get_if<ArrayV>(&b->v)) {
+        g_stats.arrCopies += x->items.size() + y->items.size();
         ArrayV out = *x;
         out.items.insert(out.items.end(), y->items.begin(), y->items.end());
         return makeVal(std::move(out));

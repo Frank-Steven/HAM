@@ -1,0 +1,70 @@
+#!/usr/bin/env bash
+# fixpoint 流水线：hamc₁ 组装与对拍
+#   阶段A（外部完成）：seed --eval 运行 driver，自编译 → /tmp/hamc1_out.ll
+#   阶段B：clang 链接 runtime.c 得 hamc₁（build/hamc1）
+#   阶段C：hamc₁ 编译小程序，与 seed --emit 的输出对拍
+#   阶段D：hamc₁ 编译自身源码 → /tmp/hamc2_out.ll，与 hamc₁ 的产出对拍（fixpoint）
+# 用法: fixpoint.sh [hamc 路径]（默认 ../HAM compiler/build/hamc）
+set -u
+cd "$(dirname "$0")"
+HAMC="${1:-../HAM compiler/build/hamc}"
+MODULES="lexer.ham parser.ham emit.ham driver.ham"
+SELF=/tmp/hamc1_self.ham
+mkdir -p build
+fail=0
+
+# ---- 阶段A：seed 自编译（85KB 源，需数十秒）----
+cat $MODULES > "$SELF"
+cat $MODULES > /tmp/hamc1_input.ham
+"$HAMC" "$SELF" --eval > /dev/null 2>&1
+if [ ! -f /tmp/hamc1_out.ll ]; then
+  echo "FAIL: seed 自编译未产出 /tmp/hamc1_out.ll"
+  exit 1
+fi
+nerr=$(grep -c "; ERROR" /tmp/hamc1_out.ll || true)
+if [ "$nerr" -ne 0 ]; then
+  echo "FAIL: 自编译 IR 含 $nerr 个 ERROR 标记"
+  grep "; ERROR" /tmp/hamc1_out.ll
+  exit 1
+fi
+cp /tmp/hamc1_out.ll /tmp/hamc1_seed_out.ll
+echo "A: seed 自编译完成（0 ERROR）"
+
+# ---- 阶段B：组装 hamc₁ ----
+err=$(clang -Wno-override-module /tmp/hamc1_out.ll runtime.c -o build/hamc1 2>&1)
+if [ $? -ne 0 ]; then
+  echo "FAIL: hamc₁ 链接失败"
+  echo "$err"
+  exit 1
+fi
+echo "B: hamc₁ 组装完成"
+
+# ---- 阶段C：小程序对拍 ----
+cat > /tmp/hamc1_input.ham <<'EOF'
+{ os } = import("os")
+main = os.output("hello from hamc1")
+EOF
+./build/hamc1
+"$HAMC" /tmp/hamc1_input.ham --emit=/tmp/hamc1_ref.ll
+if ! diff -q /tmp/hamc1_out.ll /tmp/hamc1_ref.ll > /dev/null; then
+  echo "FAIL: hamc₁ 小程序输出与 seed --emit 不一致"
+  diff /tmp/hamc1_ref.ll /tmp/hamc1_out.ll | head -20
+  fail=1
+else
+  echo "C: 小程序对拍一致"
+fi
+
+# ---- 阶段D：fixpoint——hamc₁ 编译自身，与 seed 产出对拍 ----
+cat $MODULES > /tmp/hamc1_input.ham
+./build/hamc1
+cp /tmp/hamc1_out.ll /tmp/hamc2_out.ll
+cat $MODULES > /tmp/hamc1_input.ham
+if ! diff -q /tmp/hamc2_out.ll /tmp/hamc1_seed_out.ll > /dev/null; then
+  echo "FAIL: hamc₁ 自编译输出与 seed 自编译输出不一致（fixpoint 未闭合）"
+  diff /tmp/hamc1_seed_out.ll /tmp/hamc2_out.ll | head -20
+  fail=1
+else
+  echo "D: fixpoint 闭合——hamc₁ 与 seed 自编译输出一致"
+fi
+
+exit $fail

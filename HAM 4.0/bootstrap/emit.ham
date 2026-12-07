@@ -216,7 +216,8 @@ unboxFromHv = (st, hv, ty) =>
 
 // ---- 环境（id 间接表；闭包捕获 id，后定义对既有闭包可见）----
 
-envGet = (st, id) => Array.filter(st.envs, e => e.id == id)[0]
+// id 即索引（envNew 按序分配），直连 O(1)
+envGet = (st, id) => st.envs[id]
 
 envDefine = (st, id, name, value) =>
   (st <| { envs = Array.map(st.envs, e =>

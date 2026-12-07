@@ -30,10 +30,12 @@ ops2 = ["<-", "<|", "|>", "<~", "->", "=>", "<=", ">=", "==", "!=", "&&", "||"]
 ops1 = ["+", "-", "*", "/", "%", "<", ">", "=", ".", ",", "(", ")", "{", "}", "[", "]", "$", "`", "!", "~", "|", "&", ":", "#"]
 matchOp = <function>
 tok = <function>
+pushTok = <function>
 lex = <function>
 tokenize = <function>
 kws = ["if", "else", "let", "in", "where", "is", "isnt", "as", "subseteq", "subset"]
 peekTok = <function>
+skipNls = <function>
 binOpText = <function>
 prec = <function>
 isRightAssocOp = <function>

@@ -15,12 +15,19 @@
 // 已知简化（v0）：
 // - 不处理泛型 <T: C>、参数包、条件范畴、多面值（seed 也不支持其求值）
 // - 范畴只按单 ident 处理（(n: Int) / -> Int），组合范畴写在 { x: Int } 字面量里可用
-// - 表达式内部不允许换行（newline 一律终止当前表达式）
+// - 换行处理对齐 C++ seed：操作数/分隔符前瞻前跳过 newline；运算符前瞻失败则恢复
+//   （newline 留在原处作声明分隔符）；else 只吸收 || 及更紧的算符（minPrec 7）
 // - 错误容忍：坏输入尽量产出 { kind = "bad" }，不中断
 
 kws = ["if", "else", "let", "in", "where", "is", "isnt", "as", "subseteq", "subset"]
 
 peekTok = (toks, i) => toks[i]
+
+// 换行跳过（对齐 C++ seed skipNewlines）：操作数与分隔符前瞻前调用；越界安全
+skipNls <- (toks, i) =>
+  if (i >= Array.length(toks)) i
+  else if (peekTok(toks, i).kind == "newline") skipNls(toks, i + 1)
+  else i
 
 // 中缀运算符文本：op token 原文；部分关键字（is/where/...）也是中缀
 binOpText = t =>
@@ -35,7 +42,7 @@ prec = o =>
   else if (o == "->") 6
   else if (o == "||") 7
   else if (o == "&&") 8
-  else if (member(o, ["|", ""|", "&"]) 9"])) 9
+  else if (member(o, ["|", "&"])) 9
   else if (member(o, ["==", "!=", "<", ">", "<=", ">=", "<=>"])) 10
   else if (member(o, ["+", "-"])) 11
   else if (member(o, ["*", "/", "%"])) 12
@@ -45,71 +52,81 @@ isRightAssocOp = o => o == "->"
 
 // ---- 优先级爬升 ----
 
+// 运算符前瞻：跳过 newline 后不是合法运算符时恢复（newline 留给外层作分隔符）
 binLoop <- (toks, i, lhs, minPrec) =>
-  let { o = binOpText(peekTok(toks, i)) } in
+  let { j = skipNls(toks, i) } in
+  let { o = binOpText(peekTok(toks, j)) } in
   if ((o == "") || (prec(o) <= 0) || (prec(o) < minPrec)) { i = i, node = lhs }
   else
-    let { r = parseBinary(toks, i + 1, if (isRightAssocOp(o)) prec(o) else prec(o) + 1) } in
+    let { r = parseBinary(toks, j + 1, if (isRightAssocOp(o)) prec(o) else prec(o) + 1) } in
     binLoop(toks, r.i, { kind = "binary", op = o, lhs = lhs, rhs = r.node }, minPrec)
 
 parseBinary = (toks, i, minPrec) =>
   let { l = parseUnary(toks, i) } in binLoop(toks, l.i, l.node, minPrec)
 
 parseUnary <- (toks, i) =>
-  let { t = peekTok(toks, i) } in
+  let { j = skipNls(toks, i) } in
+  let { t = peekTok(toks, j) } in
   if ((t.kind == "op") && member(t.text, ["!", "-", "~"]))
-    let { o = parseUnary(toks, i + 1) } in
+    let { o = parseUnary(toks, j + 1) } in
     { i = o.i, node = { kind = "unary", op = t.text, operand = o.node } }
-  else parsePostfixEntry(toks, i)
+  else parsePostfixEntry(toks, j)
 
 parsePostfixEntry = (toks, i) =>
   let { p = parsePrimaryRaw(toks, i) } in parsePostfix(toks, p.i, p.node)
 
 parsePostfix <- (toks, i, base) =>
-  let { t = peekTok(toks, i) } in
-  if ((t.kind == "op") && (t.text == ".") && (peekTok(toks, i + 1).kind == "ident"))
-    parsePostfix(toks, i + 2, { kind = "project", obj = base, key = peekTok(toks, i + 1).text })
+  let { j = skipNls(toks, i) } in
+  let { t = peekTok(toks, j) } in
+  if ((t.kind == "op") && (t.text == ".") && (peekTok(toks, j + 1).kind == "ident"))
+    parsePostfix(toks, j + 2, { kind = "project", obj = base, key = peekTok(toks, j + 1).text })
   else if ((t.kind == "op") && (t.text == "["))
-    let { e = parseBinary(toks, i + 1, 0) } in
-    if (peekTok(toks, e.i).text == "]")
-      parsePostfix(toks, e.i + 1, { kind = "index", obj = base, idx = e.node })
+    let { e = parseBinary(toks, j + 1, 0) } in
+    let { j2 = skipNls(toks, e.i) } in
+    if (peekTok(toks, j2).text == "]")
+      parsePostfix(toks, j2 + 1, { kind = "index", obj = base, idx = e.node })
     else { i = e.i, node = { kind = "index", obj = base, idx = e.node } }
   else if ((t.kind == "op") && ((t.text == "(") || (t.text == "$")))
-    let { a = parseArgList(toks, if (t.text == "$") i + 1 else i) } in
+    let { a = parseArgList(toks, if (t.text == "$") j + 1 else j) } in
     parsePostfix(toks, a.i, { kind = "call", func = base, args = a.args })
   else { i = i, node = base }
 
-// 参数列表：i 指向 '('
+// 参数列表：i 指向 '('（"$" 调用时 i 指向 '$' 之后，允许换行再 '('）
 parseArgList = (toks, i) =>
-  if (peekTok(toks, i + 1).text == ")") { args = [], i = i + 2 }
-  else argsLoop(toks, i + 1, [])
+  let { j = skipNls(toks, i) } in
+  let { j1 = skipNls(toks, j + 1) } in
+  if (peekTok(toks, j1).text == ")") { args = [], i = j1 + 1 }
+  else argsLoop(toks, j1, [])
 
 argsLoop <- (toks, i, acc) =>
   let { e = parseBinary(toks, i, 0) } in
-  let { t = peekTok(toks, e.i) } in
-  if (t.text == ",") argsLoop(toks, e.i + 1, acc + [e.node])
-  else { args = acc + [e.node], i = if (t.text == ")") e.i + 1 else e.i }
+  let { j = skipNls(toks, e.i) } in
+  let { t = peekTok(toks, j) } in
+  if (t.text == ",") argsLoop(toks, j + 1, acc + [e.node])
+  else { args = acc + [e.node], i = if (t.text == ")") j + 1 else e.i }
 
 // ---- lambda 头回溯：(参数列表) [-> 范畴] => ----
 
 // 解构参数 {k1, k2} 的键扫描
 scanKeys <- (toks, i, acc) =>
-  let { t = peekTok(toks, i) } in
+  let { j = skipNls(toks, i) } in
+  let { t = peekTok(toks, j) } in
   if ((t.kind == "ident") && !member(t.text, kws))
-    let { t2 = peekTok(toks, i + 1) } in
-    if (t2.text == ",") scanKeys(toks, i + 2, acc + [t.text])
-    else if (t2.text == "}") { ok = true, keys = acc + [t.text], i = i + 2 }
+    let { t2 = peekTok(toks, j + 1) } in
+    if (t2.text == ",") scanKeys(toks, j + 2, acc + [t.text])
+    else if (t2.text == "}") { ok = true, keys = acc + [t.text], i = j + 2 }
     else { ok = false, keys = acc, i = i }
   else { ok = false, keys = acc, i = i }
 
 paramOne = (toks, i) =>
-  let { t = peekTok(toks, i) } in
+  let { j = skipNls(toks, i) } in
+  let { t = peekTok(toks, j) } in
   if ((t.kind == "ident") && !member(t.text, kws))
-    (if ((peekTok(toks, i + 1).text == ":") && (peekTok(toks, i + 2).kind == "ident"))
-       { ok = true, param = { name = t.text, cat = peekTok(toks, i + 2).text, keys = [] }, i = i + 3 }
-     else { ok = true, param = { name = t.text, cat = "", keys = [] }, i = i + 1 })
+    (if ((peekTok(toks, j + 1).text == ":") && (peekTok(toks, j + 2).kind == "ident"))
+       { ok = true, param = { name = t.text, cat = peekTok(toks, j + 2).text, keys = [] }, i = j + 3 }
+     else { ok = true, param = { name = t.text, cat = "", keys = [] }, i = j + 1 })
   else if (t.text == "{")
-    let { s = scanKeys(toks, i + 1, []) } in
+    let { s = scanKeys(toks, j + 1, []) } in
     if (s.ok) { ok = true, param = { name = "", cat = "", keys = s.keys }, i = s.i }
     else { ok = false, param = { name = "", cat = "", keys = [] }, i = i }
   else { ok = false, param = { name = "", cat = "", keys = [] }, i = i }
@@ -118,75 +135,87 @@ tryParams <- (toks, i, acc) =>
   let { p = paramOne(toks, i) } in
   if (!p.ok) { ok = false, params = acc, ret = "", i = i }
   else
-    let { t2 = peekTok(toks, p.i) } in
-    if (t2.text == ",") tryParams(toks, p.i + 1, acc + [p.param])
-    else if (t2.text == ")") paramFinish(toks, p.i + 1, acc + [p.param])
+    let { j = skipNls(toks, p.i) } in
+    let { t2 = peekTok(toks, j) } in
+    if (t2.text == ",") tryParams(toks, j + 1, acc + [p.param])
+    else if (t2.text == ")") paramFinish(toks, j + 1, acc + [p.param])
     else { ok = false, params = acc, ret = "", i = i }
 
 paramFinish = (toks, i, params) =>
-  if (peekTok(toks, i).text == "->")
-    (if ((peekTok(toks, i + 1).kind == "ident") && (peekTok(toks, i + 2).text == "=>"))
-       { ok = true, params = params, ret = peekTok(toks, i + 1).text, i = i + 3 }
+  let { j = skipNls(toks, i) } in
+  if (peekTok(toks, j).text == "->")
+    (if ((peekTok(toks, j + 1).kind == "ident") && (peekTok(toks, j + 2).text == "=>"))
+       { ok = true, params = params, ret = peekTok(toks, j + 1).text, i = j + 3 }
      else { ok = false, params = params, ret = "", i = i })
-  else if (peekTok(toks, i).text == "=>")
-    { ok = true, params = params, ret = "", i = i + 1 }
+  else if (peekTok(toks, j).text == "=>")
+    { ok = true, params = params, ret = "", i = j + 1 }
   else { ok = false, params = params, ret = "", i = i }
 
 // 尝试把 '(' 开头的序列解析为 lambda 头；失败返回 { ok = false }
 tryLambda = (toks, i) =>
-  if (peekTok(toks, i + 1).text == ")") paramFinish(toks, i + 2, [])
-  else tryParams(toks, i + 1, [])
+  let { j1 = skipNls(toks, i + 1) } in
+  if (peekTok(toks, j1).text == ")") paramFinish(toks, j1 + 1, [])
+  else tryParams(toks, j1, [])
 
 // ---- 原子表达式 ----
 
+// then 分支后的 else 前瞻跳过 newline；else 只吸收 || 及更紧算符（对齐 C++ seed）
 parseIf = (toks, i) =>
   let { c = parseBinary(toks, i + 2, 0) } in
-  let { th = parseBinary(toks, c.i + 1, 0) } in
-  let { t2 = peekTok(toks, th.i) } in
+  let { jc = skipNls(toks, c.i) } in
+  let { th = parseBinary(toks, jc + 1, 0) } in
+  let { j = skipNls(toks, th.i) } in
+  let { t2 = peekTok(toks, j) } in
   if ((t2.kind == "ident") && (t2.text == "else"))
-    let { el = parseBinary(toks, th.i + 1, 0) } in
+    let { el = parseBinary(toks, j + 1, 7) } in
     { i = el.i, node = { kind = "if", cond = c.node, then = th.node, els = el.node } }
   else { i = th.i, node = { kind = "if", cond = c.node, then = th.node, els = { kind = "empty" } } }
 
 parseLet = (toks, i) =>
   let { c = parseBrace(toks, i + 1) } in
-  let { b = parseBinary(toks, c.i + 1, 0) } in
+  let { j = skipNls(toks, c.i) } in
+  let { b = parseBinary(toks, j + 1, 0) } in
   { i = b.i, node = { kind = "let", comb = c.node, body = b.node } }
 
 // { ... }：空组合 / 组合字面量（k = v / k <- v）/ 组合范畴（k: C）/ 枚举范畴（v1, v2）
 parseBrace = (toks, i) =>
-  if (peekTok(toks, i + 1).text == "}") { i = i + 2, node = { kind = "empty" } }
-  else braceElems(toks, i + 1, [])
+  let { j1 = skipNls(toks, i + 1) } in
+  if (peekTok(toks, j1).text == "}") { i = j1 + 1, node = { kind = "empty" } }
+  else braceElems(toks, j1, [])
 
 braceElems <- (toks, i, acc) =>
-  let { t = peekTok(toks, i) } in
-  if ((t.kind == "ident") && !member(t.text, kws) && member(peekTok(toks, i + 1).text, ["=", "<-"]))
-    let { e = parseBinary(toks, i + 2, 0) } in
-    braceNext(toks, e.i, acc + [{ key = t.text, value = e.node, rec = peekTok(toks, i + 1).text == "<-" }], "comb")
-  else if ((t.kind == "ident") && !member(t.text, kws) && (peekTok(toks, i + 1).text == ":"))
-    braceNext(toks, i + 3, acc + [{ key = t.text, cat = peekTok(toks, i + 2).text }], "cat")
+  let { j = skipNls(toks, i) } in
+  let { t = peekTok(toks, j) } in
+  if ((t.kind == "ident") && !member(t.text, kws) && member(peekTok(toks, j + 1).text, ["=", "<-"]))
+    let { e = parseBinary(toks, j + 2, 0) } in
+    braceNext(toks, e.i, acc + [{ key = t.text, value = e.node, rec = peekTok(toks, j + 1).text == "<-" }], "comb")
+  else if ((t.kind == "ident") && !member(t.text, kws) && (peekTok(toks, j + 1).text == ":"))
+    braceNext(toks, j + 3, acc + [{ key = t.text, cat = peekTok(toks, j + 2).text }], "cat")
   else
-    let { e = parseBinary(toks, i, 0) } in
+    let { e = parseBinary(toks, j, 0) } in
     braceNext(toks, e.i, acc + [e.node], "enum")
 
 braceNext <- (toks, i, acc, mode) =>
-  let { t = peekTok(toks, i) } in
-  if (t.text == ",") braceElems(toks, i + 1, acc)
+  let { j = skipNls(toks, i) } in
+  let { t = peekTok(toks, j) } in
+  if (t.text == ",") braceElems(toks, j + 1, acc)
   else
-    { i = if (t.text == "}") i + 1 else i,
+    { i = if (t.text == "}") j + 1 else i,
       node = if (mode == "comb") { kind = "comb", binds = acc }
              else if (mode == "cat") { kind = "combcat", fields = acc }
              else { kind = "enumcat", items = acc } }
 
 parseArrayLit = (toks, i) =>
-  if (peekTok(toks, i + 1).text == "]") { i = i + 2, node = { kind = "array", items = [] } }
-  else arrayElems(toks, i + 1, [])
+  let { j1 = skipNls(toks, i + 1) } in
+  if (peekTok(toks, j1).text == "]") { i = j1 + 1, node = { kind = "array", items = [] } }
+  else arrayElems(toks, j1, [])
 
 arrayElems <- (toks, i, acc) =>
   let { e = parseBinary(toks, i, 0) } in
-  let { t = peekTok(toks, e.i) } in
-  if (t.text == ",") arrayElems(toks, e.i + 1, acc + [e.node])
-  else { i = if (t.text == "]") e.i + 1 else e.i, node = { kind = "array", items = acc + [e.node] } }
+  let { j = skipNls(toks, e.i) } in
+  let { t = peekTok(toks, j) } in
+  if (t.text == ",") arrayElems(toks, j + 1, acc + [e.node])
+  else { i = if (t.text == "]") j + 1 else e.i, node = { kind = "array", items = acc + [e.node] } }
 
 parsePrimaryRaw = (toks, i) =>
   let { t = peekTok(toks, i) } in
@@ -208,16 +237,20 @@ parsePrimaryRaw = (toks, i) =>
     if (lp.ok)
       let { b = parseBinary(toks, lp.i, 0) } in
       { i = b.i, node = { kind = "lambda", params = lp.params, ret = lp.ret, body = b.node } }
-    else if (peekTok(toks, i + 1).text == ")")
-      { i = i + 2, node = { kind = "struct" } }
     else
-      let { e = parseBinary(toks, i + 1, 0) } in
-      { i = if (peekTok(toks, e.i).text == ")") e.i + 1 else e.i, node = e.node }
+      let { j1 = skipNls(toks, i + 1) } in
+      if (peekTok(toks, j1).text == ")")
+        { i = j1 + 1, node = { kind = "struct" } }
+      else
+        let { e = parseBinary(toks, j1, 0) } in
+        let { j2 = skipNls(toks, e.i) } in
+        { i = if (peekTok(toks, j2).text == ")") j2 + 1 else e.i, node = e.node }
   else if (t.text == "{") parseBrace(toks, i)
   else if (t.text == "[") parseArrayLit(toks, i)
   else if (t.text == "`")
     let { e = parseBinary(toks, i + 1, 2) } in
-    { i = if (peekTok(toks, e.i).text == "`") e.i + 1 else e.i,
+    let { j2 = skipNls(toks, e.i) } in
+    { i = if (peekTok(toks, j2).text == "`") j2 + 1 else j2,
       node = { kind = "lambda", params = [{ name = "_", cat = "", keys = [] }], ret = "", body = e.node } }
   else { i = i, node = { kind = "bad", text = t.text } }
 
