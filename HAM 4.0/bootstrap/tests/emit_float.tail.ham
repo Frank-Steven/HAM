@@ -1,0 +1,7 @@
+// 测试主体：Int 符号值提升为 double（sitofp + fmul + printf %f）
+
+{ os } = import("os")
+src = "{ os } = import(\"os\")\nos = os.inputInt\nn = os.value\nmain = os.output(n * 1.5)\n"
+ir = compile(src, "main")
+ok = Array.length(ir) > 100
+main = os.writeFile("/tmp/ham_boot_emit_float.ll", ir)

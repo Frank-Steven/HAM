@@ -1,0 +1,649 @@
+// ===== HAM 4.0 seed 发射器（HAM 自描述，v0）=====
+// 输入：parser.ham 的 AST（program 节点）+ 入口名；输出：LLVM IR 文本
+// 运行于 hamc --eval（bootstrap 阶段一）。语义对齐 seed 编译模式的子集：
+//   入口驱动惰性求值、符号值（SSA 引用）建图、闭包编译为 LLVM 函数、<- 递归回边
+//
+// 与 seed 的差异（v0，全部对 LLVM 语义透明）：
+// - 不做常量折叠（emit "add i64 3, 4" 交给 LLVM 优化）
+// - 字符串转义只处理 " \ \n \t（假定 ASCII 可打印输入）
+// - 数组、范畴值（is/as/范畴字面量求值）、条件范畴暂不支持（产出注释行）
+// - HAM 无异常，不支持的构造输出 "; ERROR ..." 注释并产生 {} 值
+
+// ---- 编译期值（tag 区分）----
+// opnd: { tag="opnd", text, ty }  ty ∈ i64/double/i1/i8/ptr；常量文本或 %N
+// strc: { tag="strc", v }         编译期字符串常量（toOpnd 时才进 globals）
+// charc: { tag="charc", c }       编译期字符常量
+// empty: { tag="empty" }
+// comb: { tag="comb", items = [{key, value}] }   关联表（动态键；后写覆写）
+// native: { tag="native", name, capture }
+// clos: { tag="clos", id, params, ret, body, env }   env 是环境 id
+
+opndV = (text, ty) => { tag = "opnd", text = text, ty = ty }
+strcV = v => { tag = "strc", v = v }
+charcV = c => { tag = "charc", c = c }
+emptyV = { tag = "empty" }
+combV = items => { tag = "comb", items = items }
+nativeV = (name, capture) => { tag = "native", name = name, capture = capture }
+closV = (id, params, ret, body, env) => { tag = "clos", id = id, params = params, ret = ret, body = body, env = env }
+
+// ---- 编译器状态 ----
+// out = 当前函数的指令文本；curLabel = 当前基本块标签
+// envs = 环境表（id -> { items, parent }），闭包按 id 捕获，定义后写的键对既有闭包可见
+// compiled = 已编译（含编译中）的函数表：{ cloId, sig, name, retTy, paramTys, retKnown }
+// lazy = 惰性声明表（弹栈实现覆写语义）
+
+st0 = { out = "", counter = 0, numGlobals = 0, globals = "",
+        decls = "", hasPrintf = false, hasScanfDecl = false,
+        hasScanf = false, hasScanfInt = false, hasRand = false,
+        funcs = "", fnCounter = 0, cloCounter = 0, envCounter = 0,
+        envs = [{ id = 0, items = [], parent = 0 - 1 }],
+        compiled = [], lazy = [], curLabel = "entry" }
+
+stEmit = (st, line) => (st <| { out = st.out + "  " + line + "\n" })
+
+stFresh = st => { name = "%" + str(st.counter), st = st <| { counter = st.counter + 1 } }
+
+stFreshLabel = (st, hint) =>
+  { name = hint + str(st.counter), st = st <| { counter = st.counter + 1 } }
+
+stEmitVal = (st, rhs) =>
+  let { f = stFresh(st) } in { name = f.name, st = stEmit(f.st, f.name + " = " + rhs) }
+
+stBeginBlock = (st, label) => (st <| { out = st.out + label + ":\n", curLabel = label })
+
+stBr = (st, label) => stEmit(st, "br label %" + label)
+
+// ---- 声明与全局常量 ----
+
+ensureScanfDecl = st =>
+  if (st.hasScanfDecl) st
+  else (st <| { hasScanfDecl = true, decls = st.decls + "declare i32 @scanf(ptr, ...)\n" })
+
+needPrintf = st =>
+  if (st.hasPrintf) st
+  else (st <| { hasPrintf = true,
+                decls = st.decls + "declare i32 @printf(ptr, ...)\n",
+                globals = st.globals +
+                  "@.fmt.s = private unnamed_addr constant [3 x i8] c\"%s\\00\"\n" +
+                  "@.fmt.d = private unnamed_addr constant [5 x i8] c\"%lld\\00\"\n" +
+                  "@.fmt.f = private unnamed_addr constant [3 x i8] c\"%f\\00\"\n" +
+                  "@.fmt.c = private unnamed_addr constant [3 x i8] c\"%c\\00\"\n" +
+                  "@.fmt.d32 = private unnamed_addr constant [3 x i8] c\"%d\\00\"\n" })
+
+needScanf = st =>
+  ensureScanfDecl(
+    if (st.hasScanf) st
+    else (st <| { hasScanf = true,
+                  globals = st.globals +
+                    "@.scanf.fmt = private unnamed_addr constant [9 x i8] c\"%255[^\\0A]\\00\"\n" +
+                    "@inbuf = global [256 x i8] zeroinitializer\n" }))
+
+needScanfInt = st =>
+  ensureScanfDecl(
+    if (st.hasScanfInt) st
+    else (st <| { hasScanfInt = true,
+                  globals = st.globals +
+                    "@.scanf.fmt.d = private unnamed_addr constant [5 x i8] c\"%lld\\00\"\n" +
+                    "@inbuf.d = global i64 0\n" }))
+
+needRand = st =>
+  if (st.hasRand) st
+  else (st <| { hasRand = true, decls = st.decls + "declare i32 @rand()\n" })
+
+escChar = c =>
+  if (c == '"') "\\22"
+  else if (c == '\\') "\\5C"
+  else if (c == '\n') "\\0A"
+  else if (c == '\t') "\\09"
+  else "" + c
+
+escapeIr <- (s, i, acc) =>
+  if (i >= Array.length(s)) acc
+  else escapeIr(s, i + 1, acc + escChar(s[i]))
+
+addGlobalString = (st, s) =>
+  { name = "@.str." + str(st.numGlobals),
+    st = st <| { numGlobals = st.numGlobals + 1,
+                 globals = st.globals + "@.str." + str(st.numGlobals) +
+                   " = private unnamed_addr constant [" + str(Array.length(s) + 1) +
+                   " x i8] c\"" + escapeIr(s, 0, "") + "\\00\"\n" } }
+
+// ---- 环境（id 间接表；闭包捕获 id，后定义对既有闭包可见）----
+
+envGet = (st, id) => Array.filter(st.envs, e => e.id == id)[0]
+
+envDefine = (st, id, name, value) =>
+  (st <| { envs = Array.map(st.envs, e =>
+            if (e.id == id)
+              { id = e.id, items = e.items + [{ name = name, value = value }], parent = e.parent }
+            else e) })
+
+findItem <- (items, name, i) =>
+  if (i < 0) {}
+  else if (items[i].name == name) items[i].value
+  else findItem(items, name, i - 1)
+
+envLookup <- (st, id, name) =>
+  let { e = envGet(st, id) } in
+  let { v = findItem(e.items, name, Array.length(e.items) - 1) } in
+  if (v == {}) (if (e.parent >= 0) envLookup(st, e.parent, name) else {})
+  else v
+
+envNew = (st, parentId) =>
+  { id = st.envCounter + 1,
+    st = st <| { envCounter = st.envCounter + 1,
+                 envs = st.envs + [{ id = st.envCounter + 1, items = [], parent = parentId }] } }
+
+// ---- 组合值（关联表）----
+
+combFind <- (items, key, i) =>
+  if (i < 0) {}
+  else if (items[i].key == key) items[i].value
+  else combFind(items, key, i - 1)
+
+combSet = (items, key, value) => items + [{ key = key, value = value }]
+
+// ---- 操作数 ----
+
+isLitNum <- (s, i) =>
+  if (i >= Array.length(s)) true
+  else if ((i == 0) && (s[0] == '-')) isLitNum(s, 1)
+  else if (isDigit(s[i])) isLitNum(s, i + 1)
+  else false
+
+vToOpnd = (st, v) =>
+  if (v.tag == "opnd") { st = st, text = v.text, ty = v.ty }
+  else if (v.tag == "strc")
+    let { g = addGlobalString(st, v.v) } in { st = g.st, text = g.name, ty = "ptr" }
+  else if (v.tag == "charc") { st = st, text = str(code(v.c)), ty = "i8" }
+  else { st = stEmit(st, "; ERROR: 该值无法作为操作数（" + v.tag + "）"), text = "0", ty = "i64" }
+
+promote = (st, o, ty) =>
+  if (o.ty == ty) { st = st, text = o.text, ty = o.ty }
+  else if ((o.ty == "i64") && (ty == "double"))
+    (if (isLitNum(o.text, 0)) { st = st, text = o.text + ".0", ty = "double" }
+     else let { r = stEmitVal(st, "sitofp i64 " + o.text + " to double") } in
+            { st = r.st, text = r.name, ty = "double" })
+  else if ((o.ty == "i1") && (ty == "i64"))
+    let { r = stEmitVal(st, "zext i1 " + o.text + " to i64") } in { st = r.st, text = r.name, ty = "i64" }
+  else if ((o.ty == "i8") && (ty == "i64"))
+    let { r = stEmitVal(st, "zext i8 " + o.text + " to i64") } in { st = r.st, text = r.name, ty = "i64" }
+  else { st = st, text = o.text, ty = o.ty }
+
+// ---- 指令发射 ----
+
+arithInstr = (op, isF) =>
+  if (op == "+") (if (isF) "fadd" else "add")
+  else if (op == "-") (if (isF) "fsub" else "sub")
+  else if (op == "*") (if (isF) "fmul" else "mul")
+  else if (op == "/") (if (isF) "fdiv" else "sdiv")
+  else (if (isF) "frem" else "srem")
+
+emitArith = (st, op, xv, yv) =>
+  let { x = vToOpnd(st, xv) } in
+  let { y = vToOpnd(x.st, yv) } in
+  if ((x.ty == "ptr") || (y.ty == "ptr"))
+    { st = stEmit(y.st, "; ERROR: 不支持运行时字符串运算"), v = emptyV }
+  else
+    let { ty = if ((x.ty == "double") || (y.ty == "double")) "double" else "i64" } in
+    let { xp = promote(y.st, x, ty) } in
+    let { yp = promote(xp.st, y, ty) } in
+    let { r = stEmitVal(yp.st, arithInstr(op, ty == "double") + " " + ty + " " + xp.text + ", " + yp.text) } in
+    { st = r.st, v = opndV(r.name, ty) }
+
+cmpPred = (op, isF) =>
+  if (op == "<") (if (isF) "olt" else "slt")
+  else if (op == ">") (if (isF) "ogt" else "sgt")
+  else if (op == "<=") (if (isF) "ole" else "sle")
+  else (if (isF) "oge" else "sge")
+
+emitCompare = (st, op, xv, yv) =>
+  let { x = vToOpnd(st, xv) } in
+  let { y = vToOpnd(x.st, yv) } in
+  if ((x.ty == "ptr") || (y.ty == "ptr"))
+    { st = stEmit(y.st, "; ERROR: 不支持运行时字符串比较"), v = emptyV }
+  else
+    let { ty = if ((x.ty == "double") || (y.ty == "double")) "double" else "i64" } in
+    let { xp = promote(y.st, x, ty) } in
+    let { yp = promote(xp.st, y, ty) } in
+    let { r = stEmitVal(yp.st, (if (ty == "double") "fcmp " else "icmp ") + cmpPred(op, ty == "double") + " " + ty + " " + xp.text + ", " + yp.text) } in
+    { st = r.st, v = opndV(r.name, "i1") }
+
+condToI1 = (st, v) =>
+  let { o = vToOpnd(st, v) } in
+  if (o.ty == "i1") { st = o.st, name = o.text }
+  else if (o.ty == "i64")
+    let { r = stEmitVal(o.st, "icmp ne i64 " + o.text + ", 0") } in { st = r.st, name = r.name }
+  else { st = stEmit(o.st, "; ERROR: 条件须为 Bool 或 Int"), name = "0" }
+
+emitLogic = (st, op, xv, yv) =>
+  let { x = condToI1(st, xv) } in
+  let { y = condToI1(x.st, yv) } in
+  let { r = stEmitVal(y.st, (if (op == "&&") "and" else "or") + " i1 " + x.name + ", " + y.name) } in
+  { st = r.st, v = opndV(r.name, "i1") }
+
+emitPrint = (st, v) =>
+  let { st1 = needPrintf(st) } in
+  if (v.tag == "strc")
+    let { g = addGlobalString(st1, v.v) } in
+    { st = stEmitVal(g.st, "call i32 (ptr, ...) @printf(ptr @.fmt.s, ptr " + g.name + ")").st,
+      v = emptyV }
+  else if (v.tag == "charc")
+    { st = stEmitVal(st1, "call i32 (ptr, ...) @printf(ptr @.fmt.c, i32 " + str(code(v.c)) + ")").st,
+      v = emptyV }
+  else
+    let { o = vToOpnd(st1, v) } in
+    { st = emitPrintOpnd(o.st, o), v = emptyV }
+
+emitPrintOpnd = (st, o) =>
+  if (o.ty == "ptr") stEmitVal(st, "call i32 (ptr, ...) @printf(ptr @.fmt.s, ptr " + o.text + ")").st
+  else if (o.ty == "i64") stEmitVal(st, "call i32 (ptr, ...) @printf(ptr @.fmt.d, i64 " + o.text + ")").st
+  else if (o.ty == "double") stEmitVal(st, "call i32 (ptr, ...) @printf(ptr @.fmt.f, double " + o.text + ")").st
+  else if (o.ty == "i1")
+    let { r = stEmitVal(st, "zext i1 " + o.text + " to i32") } in
+    stEmitVal(r.st, "call i32 (ptr, ...) @printf(ptr @.fmt.d32, i32 " + r.name + ")").st
+  else if (o.ty == "i8")
+    let { r = stEmitVal(st, "zext i8 " + o.text + " to i32") } in
+    stEmitVal(r.st, "call i32 (ptr, ...) @printf(ptr @.fmt.c, i32 " + r.name + ")").st
+  else stEmit(st, "; ERROR: os.output 不支持该类型")
+
+// ---- 神谕 ----
+
+advanceToken = (capture, value) =>
+  if (capture.tag == "comb") combV(combSet(capture.items, "value", value))
+  else emptyV
+
+osToken = () => combV([
+  { key = "output", value = nativeV("output", {}) },
+  { key = "input", value = nativeV("input", {}) },
+  { key = "inputInt", value = nativeV("inputInt", {}) },
+  { key = "random", value = nativeV("random", {}) },
+  { key = "value", value = emptyV }])
+
+callNative = (st, f, args) =>
+  if (f.name == "import")
+    (if ((Array.length(args) == 1) && (args[0].tag == "strc") && (args[0].v == "os"))
+       { st = st, v = combV([{ key = "os", value = osToken() }]) }
+     else { st = stEmit(st, "; ERROR: 未知模块或 import 参数不是字符串"), v = emptyV })
+  else if (f.name == "output")
+    let { r = emitPrint(st, args[0]) } in { st = r.st, v = advanceToken(f.capture, emptyV) }
+  else if (f.name == "inputInt")
+    let { st1 = needScanfInt(st) } in
+    let { r1 = stEmitVal(st1, "call i32 (ptr, ...) @scanf(ptr @.scanf.fmt.d, ptr @inbuf.d)") } in
+    let { r2 = stEmitVal(r1.st, "load i64, ptr @inbuf.d") } in
+    { st = r2.st, v = advanceToken(f.capture, opndV(r2.name, "i64")) }
+  else if (f.name == "input")
+    let { st1 = needScanf(st) } in
+    let { r1 = stEmitVal(st1, "call i32 (ptr, ...) @scanf(ptr @.scanf.fmt, ptr @inbuf)") } in
+    { st = r1.st, v = advanceToken(f.capture, opndV("@inbuf", "ptr")) }
+  else if (f.name == "random")
+    let { st1 = needRand(st) } in
+    let { r1 = stEmitVal(st1, "call i32 @rand()") } in
+    let { r2 = stEmitVal(r1.st, "sext i32 " + r1.name + " to i64") } in
+    { st = r2.st, v = advanceToken(f.capture, opndV(r2.name, "i64")) }
+  else { st = stEmit(st, "; ERROR: 未知神谕 " + f.name), v = emptyV }
+
+// ---- 函数调用 ----
+
+anySymbolic = args => Array.fold(args, false, (found, a) =>
+  found || ((a.tag == "opnd") && (a.text[0] == '%')))
+
+argsToOpnds <- (st, args, i, acc) =>
+  if (i >= Array.length(args)) { st = st, opnds = acc }
+  else
+    let { o = vToOpnd(st, args[i]) } in
+    argsToOpnds(o.st, args, i + 1, acc + [{ text = o.text, ty = o.ty }])
+
+bindParams <- (st, envId, params, vals, i) =>
+  if (i >= Array.length(params)) st
+  else
+    let { p = params[i] } in
+    let { st1 = if (Array.length(p.keys) > 0)
+                  envDefine(stEmit(st, "; ERROR: 解构参数不支持编译"), envId, p.name, emptyV)
+                else envDefine(st, envId, p.name, vals[i]) } in
+    bindParams(st1, envId, params, vals, i + 1)
+
+// 解释执行闭包（常量实参，编译期内联；运算仍发射指令，常量折叠交给 LLVM）
+interpretCall = (st, fn, args) =>
+  let { e = envNew(st, fn.env) } in
+  let { st1 = bindParams(e.st, e.id, fn.params, args, 0) } in
+  evalE(st1, e.id, fn.body)
+
+catNameToTy = name =>
+  if (name == "Int") "i64"
+  else if (name == "Float") "double"
+  else if (name == "Bool") "i1"
+  else if (name == "Char") "i8"
+  else if (name == "String") "ptr"
+  else ""
+
+findCompiled = (compiled, cloId, sig) =>
+  Array.fold(compiled, {}, (hit, c) =>
+    if ((c.cloId == cloId) && (c.sig == sig)) c else hit)
+
+emitFnCall = (st, entry, opnds) =>
+  let { argText = Array.fold(opnds, "", (acc, o) =>
+        if (acc == "") o.ty + " " + o.text else acc + ", " + o.ty + " " + o.text) } in
+  let { r = stEmitVal(st, "call " + entry.retTy + " @" + entry.name + "(" + argText + ")") } in
+  { st = r.st, v = opndV(r.name, entry.retTy) }
+
+// (ty %name, ...) 形式的形参声明文本
+paramDeclsText <- (params, opnds, i, acc) =>
+  if (i >= Array.length(params)) acc
+  else paramDeclsText(params, opnds, i + 1,
+         (if (acc == "") "" else acc + ", ") + opnds[i].ty + " %" + params[i].name)
+
+// 闭包编译为 LLVM 函数：先注册再编译函数体，递归调用命中编译中条目即回边
+compileCall = (st, fn, args) =>
+  let { ao = argsToOpnds(st, args, 0, []) } in
+  let { sig = Array.fold(ao.opnds, "", (acc, o) => acc + o.ty + ";") } in
+  let { hit = findCompiled(ao.st.compiled, fn.id, sig) } in
+  if (hit == {})
+    compileNewFn(ao.st, fn, ao.opnds, sig)
+  else if (hit.retKnown)
+    emitFnCall(ao.st, hit, ao.opnds)
+  else
+    { st = stEmit(ao.st, "; ERROR: 递归函数需要 -> 返回值类型标注"), v = emptyV }
+
+compileNewFn = (st, fn, opnds, sig) =>
+  let { fnName = "ham_" + str(st.fnCounter) } in
+  let { paramTys = Array.map(opnds, o => o.ty) } in
+  let { retKnown = (fn.ret != "") } in
+  let { retTy = if (retKnown) catNameToTy(fn.ret) else "i64" } in
+  let { st1 = st <| { fnCounter = st.fnCounter + 1,
+                      compiled = st.compiled + [{ cloId = fn.id, sig = sig, name = fnName,
+                                                  retTy = retTy, paramTys = paramTys,
+                                                  retKnown = retKnown }] } } in
+  // 新函数上下文：out/counter/label 独立，编译完恢复父上下文
+  let { st2 = st1 <| { out = "", counter = 0, curLabel = "entry" } } in
+  let { e = envNew(st2, fn.env) } in
+  let { st3 = bindFnParams(e.st, e.id, fn.params, opnds, 0) } in
+  let { bodyR = evalE(st3, e.id, fn.body) } in
+  let { res = vToOpnd(bodyR.st, bodyR.v) } in
+  let { fin = finishFn(res.st, fn.id, sig, res, retTy, retKnown) } in
+  let { paramDecls = paramDeclsText(fn.params, opnds, 0, "") } in
+  let { fnText = "define " + fin.retTy + " @" + fnName + "(" + paramDecls + ") {\nentry:\n" +
+                  fin.st.out + "}\n\n" } in
+  let { st8 = fin.st <| { out = st1.out, counter = st1.counter, curLabel = st1.curLabel,
+                          funcs = fin.st.funcs + fnText } } in
+  emitFnCall(st8, findCompiled(st8.compiled, fn.id, sig), opnds)
+
+// 形参绑定为 SSA 占位符（%pN 编号参数名）
+bindFnParams <- (st, envId, params, opnds, i) =>
+  if (i >= Array.length(params)) st
+  else
+    let { p = params[i] } in
+    let { st1 = envDefine(st, envId, p.name, opndV("%" + p.name, opnds[i].ty)) } in
+    bindFnParams(st1, envId, params, opnds, i + 1)
+
+// 收尾：返回类型推断（并回填注册表）或校验 + ret
+finishFn = (st, cloId, sig, res, retTy, retKnown) =>
+  if (retKnown)
+    let { rp = promote(st, res, retTy) } in
+    if (rp.ty == retTy) { st = stEmit(rp.st, "ret " + retTy + " " + rp.text), retTy = retTy }
+    else { st = stEmit(rp.st, "; ERROR: 函数体类型与 -> 返回值标注不符"), retTy = retTy }
+  else
+    { st = stEmit(st <| { compiled = Array.map(st.compiled, c =>
+                  if ((c.cloId == cloId) && (c.sig == sig))
+                    { cloId = c.cloId, sig = c.sig, name = c.name, retTy = res.ty,
+                      paramTys = c.paramTys, retKnown = true }
+                  else c) },
+            "ret " + res.ty + " " + res.text),
+      retTy = res.ty }
+
+callValue = (st, fn, args) =>
+  if (fn.tag == "empty") { st = st, v = emptyV }
+  else if (fn.tag == "native") callNative(st, fn, args)
+  else if (fn.tag == "clos")
+    (if (Array.length(fn.params) != Array.length(args))
+       { st = stEmit(st, "; ERROR: 参数数量不匹配"), v = emptyV }
+     else if (anySymbolic(args)) compileCall(st, fn, args)
+     else interpretCall(st, fn, args))
+  else { st = stEmit(st, "; ERROR: 调用非函数"), v = emptyV }
+
+// ---- 表达式求值（兼编译期建图）----
+
+evalIf = (st, envId, node) =>
+  let { c = evalE(st, envId, node.cond) } in
+  // 常量条件直接选支；SSA 条件发射 br/phi
+  if ((c.v.tag == "opnd") && (c.v.ty == "i1") && ((c.v.text == "0") || (c.v.text == "1")))
+    (if (c.v.text == "1") evalE(c.st, envId, node.then)
+     else if (node.els.kind == "empty") { st = c.st, v = emptyV }
+     else evalE(c.st, envId, node.els))
+  else
+    let { cn = condToI1(c.st, c.v) } in
+    branchIf(cn.st, envId, node, cn.name)
+
+branchIf = (st, envId, node, condName) =>
+  let { l1 = stFreshLabel(st, "then") } in
+  let { l2 = stFreshLabel(l1.st, "else") } in
+  let { l3 = stFreshLabel(l2.st, "merge") } in
+  let { st1 = stEmit(l3.st, "br i1 " + condName + ", label %" + l1.name + ", label %" + l2.name) } in
+  let { st2 = stBeginBlock(st1, l1.name) } in
+  let { t = evalE(st2, envId, node.then) } in
+  let { thenEnd = t.st.curLabel } in
+  let { st3 = stBr(t.st, l3.name) } in
+  let { st4 = stBeginBlock(st3, l2.name) } in
+  let { e = if (node.els.kind == "empty") { st = st4, v = emptyV } else evalE(st4, envId, node.els) } in
+  let { elseEnd = e.st.curLabel } in
+  let { st5 = stBr(e.st, l3.name) } in
+  let { st6 = stBeginBlock(st5, l3.name) } in
+  if ((t.v.tag == "empty") && (e.v.tag == "empty")) { st = st6, v = emptyV }
+  else if ((t.v.tag == "empty") || (e.v.tag == "empty"))
+    { st = stEmit(st6, "; ERROR: 符号条件下某分支为 {}，无法合并控制流"), v = emptyV }
+  else
+    let { x = vToOpnd(st6, t.v) } in
+    let { y = vToOpnd(x.st, e.v) } in
+    let { ty = if ((x.ty == "double") || (y.ty == "double")) "double" else x.ty } in
+    let { xp = promote(y.st, x, ty) } in
+    let { yp = promote(xp.st, y, ty) } in
+    if (yp.ty != xp.ty)
+      { st = stEmit(yp.st, "; ERROR: if 两个分支的值类型不一致"), v = emptyV }
+    else
+      let { r = stEmitVal(yp.st, "phi " + xp.ty + " [ " + xp.text + ", %" + thenEnd +
+                            " ], [ " + yp.text + ", %" + elseEnd + " ]") } in
+      { st = r.st, v = opndV(r.name, xp.ty) }
+
+// 组合字面量：顺序绑定，后面的键可见前面的键；<- 自引用经环境表间接实现
+evalCombLit = (st, envId, binds) =>
+  let { e = envNew(st, envId) } in
+  let { r = evalBinds(e.st, e.id, binds, 0, []) } in
+  { st = r.st, v = combV(r.items) }
+
+evalBinds <- (st, envId, binds, i, acc) =>
+  if (i >= Array.length(binds)) { st = st, items = acc }
+  else
+    let { b = binds[i] } in
+    let { st1 = if (b.rec) envDefine(st, envId, b.key, emptyV) else st } in
+    let { r = evalE(st1, envId, b.value) } in
+    let { st2 = envDefine(r.st, envId, b.key, r.v) } in
+    evalBinds(st2, envId, binds, i + 1, acc + [{ key = b.key, value = r.v }])
+
+// 组合键绑定到环境（let / where）
+bindComb <- (st, envId, items, i) =>
+  if (i >= Array.length(items)) st
+  else bindComb(envDefine(st, envId, items[i].key, items[i].value), envId, items, i + 1)
+
+// 惰性声明表：弹出最后一个同名声明（覆写语义），求值后定义进根环境 0
+declMatches = (d, name) =>
+  if (d.name == name) true
+  else member(name, d.pattern)
+
+lastDeclIdx <- (lazy, name, i, best) =>
+  if (i >= Array.length(lazy)) best
+  else lastDeclIdx(lazy, name, i + 1, if (declMatches(lazy[i], name)) i else best)
+
+dropIdx <- (arr, skip, i, acc) =>
+  if (i >= Array.length(arr)) acc
+  else dropIdx(arr, skip, i + 1, if (i == skip) acc else acc + [arr[i]])
+
+lookupLazy = (st, name) =>
+  let { idx = lastDeclIdx(st.lazy, name, 0, 0 - 1) } in
+  if (idx < 0) { st = st, v = {} }
+  else
+    let { d = st.lazy[idx] } in
+    let { st1 = st <| { lazy = dropIdx(st.lazy, idx, 0, []) } } in
+    if (Array.length(d.pattern) > 0)
+      let { r = evalE(st1, 0, d.value) } in
+      let { st2 = if (r.v.tag == "comb") bindPattern(r.st, d.pattern, r.v.items, 0)
+                  else envDefine(stEmit(r.st, "; ERROR: 提取声明的右侧不是组合"), 0, "", emptyV) } in
+      { st = st2, v = envLookup(st2, 0, name) }
+    else
+      let { st2 = if (d.rec) envDefine(st1, 0, d.name, emptyV) else st1 } in
+      let { r = evalE(st2, 0, d.value) } in
+      let { st3 = envDefine(r.st, 0, d.name, r.v) } in
+      { st = st3, v = r.v }
+
+bindPattern <- (st, keys, items, i) =>
+  if (i >= Array.length(keys)) st
+  else
+    let { v = combFind(items, keys[i], Array.length(items) - 1) } in
+    bindPattern(envDefine(st, 0, keys[i], if (v == {}) emptyV else v), keys, items, i + 1)
+
+evalBinary = (st, envId, node) =>
+  let { op = node.op } in
+  if (op == "where")
+    let { c = evalE(st, envId, node.rhs) } in
+    let { e = envNew(c.st, envId) } in
+    let { st1 = if (c.v.tag == "comb") bindComb(e.st, e.id, c.v.items, 0) else e.st } in
+    evalE(st1, e.id, node.lhs)
+  else if (member(op, ["+", "-", "*", "/", "%"]))
+    let { l = evalE(st, envId, node.lhs) } in
+    let { r = evalE(l.st, envId, node.rhs) } in
+    // 编译期字符串拼接：两侧都是字符串常量时合并；其余走 IR
+    if ((l.v.tag == "strc") && (r.v.tag == "strc")) { st = r.st, v = strcV(l.v.v + r.v.v) }
+    else emitArith(r.st, op, l.v, r.v)
+  else if (member(op, ["<", ">", "<=", ">="]))
+    let { l = evalE(st, envId, node.lhs) } in
+    let { r = evalE(l.st, envId, node.rhs) } in
+    emitCompare(r.st, op, l.v, r.v)
+  else if (member(op, ["&&", "||"]))
+    let { l = evalE(st, envId, node.lhs) } in
+    let { r = evalE(l.st, envId, node.rhs) } in
+    emitLogic(r.st, op, l.v, r.v)
+  else if (member(op, ["==", "!="]))
+    let { l = evalE(st, envId, node.lhs) } in
+    let { r = evalE(l.st, envId, node.rhs) } in
+    emitEq(r.st, op, l.v, r.v)
+  else if (op == "<|")
+    let { l = evalE(st, envId, node.lhs) } in
+    let { r = evalE(l.st, envId, node.rhs) } in
+    if ((l.v.tag == "comb") && (r.v.tag == "comb"))
+      { st = r.st, v = combV(l.v.items + r.v.items) }
+    else { st = stEmit(r.st, "; ERROR: seed 不支持值 <| 组合 的多面值"), v = emptyV }
+  else if (op == "|>")
+    let { l = evalE(st, envId, node.lhs) } in
+    let { f = evalE(l.st, envId, node.rhs) } in
+    callValue(f.st, f.v, [l.v])
+  else
+    let { l = evalE(st, envId, node.lhs) } in
+    let { r = evalE(l.st, envId, node.rhs) } in
+    { st = stEmit(r.st, "; ERROR: 暂不支持的运算符 " + op), v = emptyV }
+
+emitEq = (st, op, xv, yv) =>
+  // {} 语义：两侧皆空为 true（==）/ false（!=）；一侧为空得 {}
+  if ((xv.tag == "empty") && (yv.tag == "empty"))
+    { st = st, v = opndV(if (op == "==") "1" else "0", "i1") }
+  else if ((xv.tag == "empty") || (yv.tag == "empty")) { st = st, v = emptyV }
+  else if ((xv.tag == "strc") && (yv.tag == "strc"))
+    { st = st, v = opndV(if ((xv.v == yv.v) == (op == "==")) "1" else "0", "i1") }
+  else
+    let { r = emitCompare(st, "==", xv, yv) } in
+    { st = r.st, v = if (op == "!=") r.v else r.v }
+
+evalE = (st, envId, node) =>
+  if (node.kind == "int") { st = st, v = opndV(node.text, "i64") }
+  else if (node.kind == "float") { st = st, v = opndV(node.text, "double") }
+  else if (node.kind == "str") { st = st, v = strcV(node.text) }
+  else if (node.kind == "char") { st = st, v = charcV(node.text[0]) }
+  else if (node.kind == "bool") { st = st, v = opndV(if (node.text == "true") "1" else "0", "i1") }
+  else if (node.kind == "ident")
+    let { v = envLookup(st, envId, node.name) } in
+    if (v == {}) lookupLazy(st, node.name)
+    else { st = st, v = v }
+  else if (node.kind == "empty") { st = st, v = emptyV }
+  else if (node.kind == "comb") evalCombLit(st, envId, node.binds)
+  else if (node.kind == "unary")
+    let { o = evalE(st, envId, node.operand) } in
+    (if (node.op == "!") evalNot(o.st, o.v)
+     else if (node.op == "-") evalNeg(o.st, o.v)
+     else { st = stEmit(o.st, "; ERROR: 不支持的一元运算符 " + node.op), v = emptyV })
+  else if (node.kind == "binary") evalBinary(st, envId, node)
+  else if (node.kind == "if") evalIf(st, envId, node)
+  else if (node.kind == "lambda")
+    let { st1 = st <| { cloCounter = st.cloCounter + 1 } } in
+    { st = st1, v = closV(st.cloCounter + 1, node.params, node.ret, node.body, envId) }
+  else if (node.kind == "call")
+    let { f = evalE(st, envId, node.func) } in
+    let { a = evalArgs(f.st, envId, node.args, 0, []) } in
+    callValue(a.st, f.v, a.vals)
+  else if (node.kind == "project")
+    let { o = evalE(st, envId, node.obj) } in
+    evalProject(o.st, o.v, node.key)
+  else if (node.kind == "index")
+    let { o = evalE(st, envId, node.obj) } in
+    let { x = evalE(o.st, envId, node.idx) } in
+    { st = stEmit(x.st, "; ERROR: seed 不支持运行时数组/下标"), v = emptyV }
+  else if (node.kind == "let")
+    let { c = evalE(st, envId, node.comb) } in
+    let { e = envNew(c.st, envId) } in
+    let { st1 = if (c.v.tag == "comb") bindComb(e.st, e.id, c.v.items, 0) else e.st } in
+    evalE(st1, e.id, node.body)
+  else if (node.kind == "struct")
+    { st = stEmit(st, "; ERROR: 结构 () 是神谕，不能作为值参与规约"), v = emptyV }
+  else { st = stEmit(st, "; ERROR: 不支持的 AST 节点 " + node.kind), v = emptyV }
+
+evalArgs <- (st, envId, args, i, acc) =>
+  if (i >= Array.length(args)) { st = st, vals = acc }
+  else
+    let { r = evalE(st, envId, args[i]) } in
+    evalArgs(r.st, envId, args, i + 1, acc + [r.v])
+
+evalNot = (st, v) =>
+  if (v.tag == "empty") { st = st, v = emptyV }
+  else if ((v.tag == "opnd") && (v.ty == "i1") && ((v.text == "0") || (v.text == "1")))
+    { st = st, v = opndV(if (v.text == "1") "0" else "1", "i1") }
+  else
+    let { cn = condToI1(st, v) } in
+    let { r = stEmitVal(cn.st, "icmp eq i1 " + cn.name + ", 0") } in
+    { st = r.st, v = opndV(r.name, "i1") }
+
+evalNeg = (st, v) =>
+  let { o = vToOpnd(st, v) } in
+  if ((o.ty == "i64") && isLitNum(o.text, 0))
+    { st = o.st, v = opndV("-" + o.text, "i64") }
+  else if ((o.ty == "double") && isLitNum(o.text, 0))
+    { st = o.st, v = opndV("-" + o.text, "double") }
+  else if (o.ty == "i64")
+    let { r = stEmitVal(o.st, "sub i64 0, " + o.text) } in { st = r.st, v = opndV(r.name, "i64") }
+  else if (o.ty == "double")
+    let { r = stEmitVal(o.st, "fneg double " + o.text) } in { st = r.st, v = opndV(r.name, "double") }
+  else { st = stEmit(o.st, "; ERROR: 取负只支持数值"), v = emptyV }
+
+// 投影：组合键；神谕函数捕获宿主组合；零参神谕投影即调用
+evalProject = (st, obj, key) =>
+  if (obj.tag == "empty") { st = st, v = emptyV }
+  else if (obj.tag == "comb")
+    let { v = combFind(obj.items, key, Array.length(obj.items) - 1) } in
+    if (v == {}) { st = st, v = emptyV }
+    else if (v.tag == "native")
+      let { nv = nativeV(v.name, obj) } in
+      if (member(nv.name, ["input", "inputInt", "random"])) callValue(st, nv, [])
+      else { st = st, v = nv }
+    else { st = st, v = v }
+  else { st = st, v = emptyV }
+
+// ---- 入口与组装 ----
+
+compile = (src, entry) =>
+  let { prog = parse(tokenize(src)) } in
+  let { st1 = st0 <| { lazy = prog.decls } } in
+  // 根环境内建：import（神谕入口）；范畴名在 v0 不参与求值
+  let { st2 = envDefine(st1, 0, "import", nativeV("import", {})) } in
+  let { r = lookupLazy(st2, entry) } in
+  assemble(r.st)
+
+assemble = st =>
+  "; generated by hamc-ham (HAM bootstrap v0)\n\n" +
+  st.decls + "\n" + st.globals + "\n" + st.funcs +
+  "define i32 @main() {\nentry:\n" + st.out + "  ret i32 0\n}\n"
