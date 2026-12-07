@@ -121,6 +121,14 @@ HamArray *ham_array_concat(const HamArray *a, const HamArray *b) {
   return r;
 }
 
+HamArray *ham_array_modify(const HamArray *a, long long i, HamValue v) {
+  if (i < 0 || i >= a->len) ham_trap("Array.modify 下标越界");
+  HamArray *r = ham_array_new(a->len);
+  memcpy(r->slots, a->slots, (size_t)a->len * sizeof(HamValue));
+  r->slots[i] = v;
+  return r;
+}
+
 // ---- 惰性 thunk（0x04 §0x03）：state 0 未求值 / 1 求值中 / 2 已求值 ----
 
 typedef struct {
