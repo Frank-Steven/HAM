@@ -1,4 +1,4 @@
-# 0x0B ham3 神谕与状态机
+# 0x0C ham3 神谕与状态机
 
 ## 纯函数与外部世界
 
@@ -168,8 +168,6 @@ atm = (d0) =>
     <| (@Incorrect(d3)) => d3 |> ejectCard(CardInserted, {})
   )
 ```
-
-`atm` 是状态机，不是完整程序。完整程序的入口统一是 `World(Ready) -> World(Done)`；把 `atm` 接到入口上的写法见 0x0C。
 
 可以发现，如果操作是多参函数，ham3 通常会将 `World(s)` 单独柯里化出来。
 

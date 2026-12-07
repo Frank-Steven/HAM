@@ -1,4 +1,4 @@
-# 0x0C ham3 模块与工程化
+# 0x0D ham3 模块与工程化
 
 ## 模块
 
@@ -150,13 +150,13 @@ export {
 
 模块之间的 `import` 和 `importImpl` 形成一张图。图里不能有环，编译器会拒绝循环 `import`，并列出环上的模块。
 
-## Prelude
+## 标准库
 
-`prelude` 是 ham3 的标准库，是一个特殊的模块。每个 ham 模块都会自动导入 `prelude` 及其 `impl`。
+ham3 的标准库是一个特殊的模块。每个模块都会自动导入它的值和实例，绑定名统一叫 `std`。
 
 `Int`、`String`、`List`、`Maybe`、`Eq`、`Show`、`True`、`False` 等直接可用，`Eq(Int)`、`Eq(String)` 等实现也已经在实例表里。
 
-`prelude` 代表着 Prelude 模块，可以用它来访问 Prelude 中的定义和实现。
+想限定访问时写 `std.mapList`、`std.Bool`。标准库模块的名字未知，无法手动 `import`，对外只保证 `std` 这个绑定。
 
 ## 项目清单
 
@@ -213,9 +213,9 @@ export {
 
 `World` 是原语，按状态值索引；`os` 提供 `print`、`exit` 这些操作。`Ready` 和 `Done` 是入口使用的两个状态，可以由 `os` 或运行时提供，也可以在程序里定义；入口只看最终类型。
 
-`os.print` 对任意状态都成立：`print: String -> World(s) -> World(s)`。0x0B 控制台例子里的 `World(Running) -> World(Running)` 是它在 `Running` 状态下的特化。
+`os.print` 对任意状态都成立：`print: String -> World(s) -> World(s)`。上一章的 `World(Running) -> World(Running)` 是它在 `Running` 状态下的特化。
 
-0x0B 的 `atm` 是状态机，不是完整程序。把它接到入口上：
+上一章的 `atm` 是状态机，不是完整程序。把它接到入口上：
 
 ```ham3
 // src/main.ham3
