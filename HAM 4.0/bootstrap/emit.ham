@@ -639,7 +639,8 @@ callNative = (st, f, args) =>
     let { p = strToHPtr(st1, args[0]) } in
     let { r = stEmitVal(p.st, "call %HamValue @ham_os_read_file(ptr " + p.text + ")") } in
     // 类型断言降级：读取失败（Empty）运行时 trap，而不是 eval 的 {}
-    emitCoerce(r.st, r.name, 5, "hstr", "os.readFile 读取失败")
+    let { v = emitCoerce(r.st, r.name, 5, "hstr", "os.readFile 读取失败") } in
+    { st = v.st, v = advanceToken(f.capture, v.v) }
   else if (f.name == "writeFile")
     let { st1 = needRuntime(st) } in
     let { p = strToHPtr(st1, args[0]) } in

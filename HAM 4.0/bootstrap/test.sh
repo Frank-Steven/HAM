@@ -1,16 +1,17 @@
 #!/usr/bin/env bash
-# bootstrap 阶段一测试：库文件（lexer.ham 等）与 tests/*.tail.ham 拼接后跑 hamc --eval，diff golden
+# bootstrap 阶段一测试：库文件（lexer/parser/emit）与 tests/*.tail.ham 拼接后跑 hamc --eval，diff golden
 # 用法: test.sh [hamc 路径]（默认 ../HAM compiler/build/hamc）
 set -u
 cd "$(dirname "$0")"
 HAMC="${1:-../HAM compiler/build/hamc}"
+MODULES="lexer.ham parser.ham emit.ham"
 
 fail=0
 for tail in tests/*.tail.ham; do
   name=$(basename "$tail" .tail.ham)
   golden="tests/$name.golden"
   tmp=$(mktemp /tmp/ham_bootstrap_XXXXXX.ham)
-  cat *.ham "$tail" > "$tmp"
+  cat $MODULES "$tail" > "$tmp"
   out=$("$HAMC" "$tmp" --eval 2>&1)
   code=$?
   rm -f "$tmp"
