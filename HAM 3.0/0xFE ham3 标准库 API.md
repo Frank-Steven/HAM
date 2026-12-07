@@ -1,6 +1,6 @@
 # 0xFE ham3 标准库 API
 
-这是速查，不是教程。核心部分自动导入，绑定名是 `std`；想限定访问就写 `std.mapList`、`std.Bool`。集合和容器在可选模块里，按需 `import("std/...")`。各章的例子里为了短，可能直接写 `length`、`head`、`append`、`tail`；标准库以本附录的接口名为准。
+> 提示：ham3 的核心部分自动导入，绑定名是 `std`。想限定访问就写 `std.mapList`、`std.Bool`。集合和容器在可选模块里，按需 `import("std/...")`。各章的例子里为了短，可能直接写 `length`、`head`、`append`、`tail`；标准库以本附录的接口名为准。
 
 ## 基础类型
 
@@ -13,7 +13,8 @@ Int
 Float
 String
 Char
-Type
+Type // 即 TypeUniverse(0)
+TypeUniverse: (i: Nat) -> TypeUniverse(S(i))
 ```
 
 ## 等式与证明
@@ -571,6 +572,24 @@ print: <S: Type, s: S>(String, affine World(s)) -> affine World(s)
 readLine: <S: Type, s: S>(affine World(s)) -> { line: String, next: affine World(s) }
 exit: <S: Type, s: S>(affine World(s)) -> affine World(Done)
 ```
+
+## 并发
+
+```ham3
+Actor: (M: Type) -> Type
+Channel: (A: Type) -> Type
+
+spawn: <S: Type, M: Type>(S, (S, M) -> S) -> Actor(M)
+actorSend: <M: Type>(Actor(M), M) -> Unit
+actorStop: <M: Type>(Actor(M)) -> Unit
+actorJoin: <M: Type>(Actor(M)) -> Unit
+
+channel: <A: Type>() -> { send: Channel(A), recv: Channel(A) }
+channelSend: <A: Type>(Channel(A), A) -> Unit
+channelRecv: <A: Type>(Channel(A)) -> A
+```
+
+这是并发计算的神谕。并发 IO 暂不提供。
 
 ## 运算符
 
