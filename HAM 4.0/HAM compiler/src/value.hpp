@@ -33,6 +33,8 @@ enum class Native {
   OsRandom,
   OsReadFile,
   OsWriteFile,
+  Str,
+  Code,
 };
 
 // 组合值：保持插入顺序，覆写时已按键去重

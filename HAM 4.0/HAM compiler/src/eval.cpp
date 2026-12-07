@@ -13,6 +13,8 @@ namespace ham {
 
 namespace {
 
+std::string fmtDouble(double x); // 定义在文件后部
+
 bool isNum(const V& v) {
   return std::holds_alternative<long long>(v->v) ||
          std::holds_alternative<double>(v->v);
@@ -57,6 +59,8 @@ const char* nativeName(Native n) {
   case Native::OsRandom: return "os.random";
   case Native::OsReadFile: return "os.readFile";
   case Native::OsWriteFile: return "os.writeFile";
+  case Native::Str: return "str";
+  case Native::Code: return "code";
   }
   return "<native>";
 }
@@ -99,6 +103,9 @@ EnvPtr Evaluator::rootEnv() {
                {"fold", nativeFn(Native::ArrayFold)}};
   env->define("Array", makeVal(std::move(arr)));
   env->define("import", nativeFn(Native::Import));
+  // 纯内建：字符串化与字符码点（bootstrap 发射器的硬依赖）
+  env->define("str", nativeFn(Native::Str));
+  env->define("code", nativeFn(Native::Code));
   return env;
 }
 
@@ -755,6 +762,22 @@ V Evaluator::callNative(const FuncV& f, std::vector<V>& args, std::size_t line,
     V acc = args[1];
     for (auto& item : arr->items) acc = callValue(args[2], {acc, item}, line, col);
     return acc;
+  }
+  case Native::Str: {
+    need(1);
+    const V& v = args[0];
+    if (auto* s = std::get_if<std::string>(&v->v)) return strVal(*s);
+    if (auto* i = std::get_if<long long>(&v->v)) return strVal(std::to_string(*i));
+    if (auto* d = std::get_if<double>(&v->v)) return strVal(fmtDouble(*d));
+    if (auto* c = std::get_if<char>(&v->v)) return strVal(std::string(1, *c));
+    if (auto* b = std::get_if<bool>(&v->v)) return strVal(*b ? "true" : "false");
+    failAt(line, col, "type error: str 不支持该类型的值");
+  }
+  case Native::Code: {
+    need(1);
+    if (auto* c = std::get_if<char>(&args[0]->v))
+      return intVal(static_cast<long long>(static_cast<unsigned char>(*c)));
+    failAt(line, col, "type error: code 的参数必须是字符");
   }
   case Native::Import: {
     need(1);

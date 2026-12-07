@@ -9,6 +9,11 @@ strIdx = "ham"[1]              // 'a'
 strLen = Array.length("ham")   // 3
 strCatC = "ha" + 'm'           // "ham"（String = Char[]，可拼字符）
 charCatS = 'H' + "am"          // "Ham"
+strInt = str(42)               // "42"（纯内建：字符串化）
+strNeg = str(-3)               // "-3"
+strFlt = str(1.5)              // "1.5"
+strChr = str('a')              // "a"
+codeA = code('a')              // 97
 arrOob = [1, 2][10] == {}      // true（越界得 {}）
 strOob = "hi"[5] == {}         // true
 
