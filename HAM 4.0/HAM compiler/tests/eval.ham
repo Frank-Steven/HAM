@@ -1,0 +1,50 @@
+// 语义层 smoke：行尾注释是期望值
+
+num = 41 + 1                       // 42
+pi2 = 3.14 * 2                     // 6.28
+greet = "ha" + "m"                 // "ham"
+
+comb = { x = 1, y = 2 }
+broadcast = comb + 3               // { x = 4, y = 5 }
+ext = comb <| { z = 3 }            // { x = 1, y = 2, z = 3 }
+ovr = comb <| { x = 9 }            // { x = 9, y = 2 }
+px = comb.x                        // 1
+{ x, y } = comb
+sumxy = x + y                      // 3
+
+inc = x => x + 1
+sugared = `_ * 2`
+five = inc $ (4)                   // 5
+six = sugared(3)                   // 6
+pipe = 1 |> inc |> sugared         // 4
+
+fact <- n => if (n <= 1) 1 else n * fact(n - 1)
+f5 = fact(5)                       // 120
+
+addxy = ({ a, b }) => a + b
+s7 = addxy({ a = 3, b = 4 })       // 7
+
+typed = (x: Int) -> Int => x + 1
+t1 = typed(1)                      // 1
+
+Nums = Int | Float
+chk = 1 is Nums                    // true
+chk2 = "s" is Nums                 // false
+chk3 = {} is Nothing               // true
+asv = 5 as Int                     // 5
+
+whr = x + y where { x = 10, y = 20 }  // 30
+lt = let { q = 5 } in q * 2        // 10
+
+arr = [1, 2, 3]
+a0 = arr[0]                        // 1
+al = Array.length(arr)             // 3
+am = Array.map(arr, `_ * 10`)      // [10, 20, 30]
+af = arr | `_ > 1`                 // [2, 3]
+asum = Array.fold(arr, 0, (acc, v) => acc + v)  // 6
+acat = arr + [4]                   // [1, 2, 3, 4]
+amod = Array.modify(arr, 1, 9)     // [1, 9, 3]
+
+iffalse = if (0) 1 else 2          // 2
+gen = <T>(v: T) => v
+g1 = gen(42)                       // 42

@@ -271,10 +271,16 @@ ast::P Parser::parsePrefix() {
   case TokenKind::KwLet:
     return parseLet();
   case TokenKind::Backtick: {
+    // 反引号糖在解析期脱糖：`e` ≡ (_) => e
     take();
     auto inner = parseExpr(2);
     expect(TokenKind::Backtick, "closing '`'");
-    return ast::make(ast::Sugar{std::move(inner)}, t.line, t.col);
+    std::vector<ast::Param> params;
+    ast::Param p;
+    p.name = "_";
+    params.push_back(std::move(p));
+    return ast::make(ast::Lambda{std::move(params), nullptr, std::move(inner)},
+                     t.line, t.col);
   }
   default:
     fail(std::string("unexpected token '") + t.text + "' (" + tokenKindName(t.kind) + ")");

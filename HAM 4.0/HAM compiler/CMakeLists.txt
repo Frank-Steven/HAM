@@ -10,6 +10,7 @@ add_executable(hamc
   src/lexer.cpp
   src/parser.cpp
   src/dump.cpp
+  src/eval.cpp
 )
 
 target_include_directories(hamc PRIVATE src)

@@ -1,5 +1,7 @@
 #include "dump.hpp"
 
+#include "eval.hpp"
+
 #include <ostream>
 #include <string>
 #include <type_traits>
@@ -131,6 +133,102 @@ void dumpParam(const ast::Param& p, std::ostream& os, int ind) {
 }
 
 } // namespace
+
+namespace {
+
+void printCat(const CatPtr& c, std::ostream& os) {
+  std::visit(
+      [&](const auto& node) {
+        using T = std::decay_t<decltype(node)>;
+        if constexpr (std::is_same_v<T, CatV::Builtin>) {
+          os << node.name;
+        } else if constexpr (std::is_same_v<T, CatV::Enum>) {
+          os << "{ ";
+          for (std::size_t i = 0; i < node.values.size(); ++i) {
+            if (i) os << ", ";
+            printValue(node.values[i], os);
+          }
+          os << " }";
+        } else if constexpr (std::is_same_v<T, CatV::Comb>) {
+          os << "{ ";
+          for (std::size_t i = 0; i < node.fields.size(); ++i) {
+            if (i) os << ", ";
+            os << node.fields[i].first << ": ";
+            printCat(node.fields[i].second, os);
+          }
+          os << " }";
+        } else if constexpr (std::is_same_v<T, CatV::Union>) {
+          os << "(";
+          printCat(node.a, os);
+          os << " | ";
+          printCat(node.b, os);
+          os << ")";
+        } else if constexpr (std::is_same_v<T, CatV::Inter>) {
+          os << "(";
+          printCat(node.a, os);
+          os << " & ";
+          printCat(node.b, os);
+          os << ")";
+        } else if constexpr (std::is_same_v<T, CatV::Func>) {
+          os << "(";
+          for (std::size_t i = 0; i < node.params.size(); ++i) {
+            if (i) os << ", ";
+            printCat(node.params[i], os);
+          }
+          os << ") -> ";
+          printCat(node.ret, os);
+        }
+      },
+      c->v);
+}
+
+} // namespace
+
+void printValue(const V& v, std::ostream& os) {
+  std::visit(
+      [&](const auto& x) {
+        using T = std::decay_t<decltype(x)>;
+        if constexpr (std::is_same_v<T, std::monostate>) {
+          os << "{}";
+        } else if constexpr (std::is_same_v<T, long long>) {
+          os << x;
+        } else if constexpr (std::is_same_v<T, double>) {
+          os << x;
+        } else if constexpr (std::is_same_v<T, char>) {
+          if (x == '\n') os << "'\\n'";
+          else if (x == '\0') os << "'\\0'";
+          else os << "'" << x << "'";
+        } else if constexpr (std::is_same_v<T, std::string>) {
+          os << "\"" << x << "\"";
+        } else if constexpr (std::is_same_v<T, bool>) {
+          os << (x ? "true" : "false");
+        } else if constexpr (std::is_same_v<T, CombV>) {
+          if (x.items.empty()) {
+            os << "{}";
+            return;
+          }
+          os << "{ ";
+          for (std::size_t i = 0; i < x.items.size(); ++i) {
+            if (i) os << ", ";
+            os << x.items[i].first << " = ";
+            printValue(x.items[i].second, os);
+          }
+          os << " }";
+        } else if constexpr (std::is_same_v<T, ArrayV>) {
+          os << "[";
+          for (std::size_t i = 0; i < x.items.size(); ++i) {
+            if (i) os << ", ";
+            printValue(x.items[i], os);
+          }
+          os << "]";
+        } else if constexpr (std::is_same_v<T, FuncV>) {
+          os << (x.isNative ? "<native>" : "<function>");
+        } else if constexpr (std::is_same_v<T, CatPtr>) {
+          printCat(x, os);
+        }
+      },
+      v->v);
+}
 
 void dumpProgram(const ast::Program& prog, std::ostream& os) {
   for (const auto& d : prog.decls) {

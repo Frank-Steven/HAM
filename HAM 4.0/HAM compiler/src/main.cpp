@@ -1,4 +1,5 @@
 #include "dump.hpp"
+#include "eval.hpp"
 #include "lexer.hpp"
 #include "parser.hpp"
 
@@ -6,6 +7,7 @@
 #include <iostream>
 #include <sstream>
 #include <string>
+#include <variant>
 
 namespace {
 
@@ -18,7 +20,7 @@ std::string readFile(const std::string& path) {
 }
 
 void printUsage(const char* argv0) {
-  std::cerr << "usage: " << argv0 << " <file.ham> [--tokens | --ast]\n";
+  std::cerr << "usage: " << argv0 << " <file.ham> [--tokens | --ast | --eval]\n";
 }
 
 } // namespace
@@ -50,6 +52,18 @@ int main(int argc, char** argv) {
     auto prog = parser.parseProgram();
     if (mode == "--ast") {
       ham::dumpProgram(prog, std::cout);
+      return 0;
+    }
+    if (mode == "--eval") {
+      ham::Evaluator ev;
+      auto result = ev.evalProgram(prog);
+      if (auto* c = std::get_if<ham::CombV>(&result->v)) {
+        for (auto& [k, v] : c->items) {
+          std::cout << k << " = ";
+          ham::printValue(v, std::cout);
+          std::cout << "\n";
+        }
+      }
       return 0;
     }
 
