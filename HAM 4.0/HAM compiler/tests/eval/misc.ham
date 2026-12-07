@@ -1,0 +1,17 @@
+// 杂项：真值性、字符串/数组下标、unsafe 声明前缀
+
+ifStr = if ("hi") 1 else 2     // 1（非空字符串为真）
+ifArr = if ([1]) 1 else 2      // 1
+ifArrE = if ([]) 1 else 2      // 2（空数组为假）
+notStr = !""                   // true
+
+strIdx = "ham"[1]              // 'a'
+strLen = Array.length("ham")   // 3
+arrOob = [1, 2][10] == {}      // true（越界得 {}）
+strOob = "hi"[5] == {}         // true
+
+unsafe ux = 7                  // unsafe 前缀：接受并放行
+ux2 = ux + 1                   // 8
+
+genC = <T: Num>(a: T, b: T) => a + b   // 泛型只做模式匹配，约束擦除
+gc1 = genC(1, 2)               // 3

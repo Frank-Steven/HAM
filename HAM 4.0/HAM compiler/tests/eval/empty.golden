@@ -1,0 +1,6 @@
+bothEmpty = true
+isNothing = true
+isInt = false
+arrNothing = false
+undef = true
+ifEmpty = 2

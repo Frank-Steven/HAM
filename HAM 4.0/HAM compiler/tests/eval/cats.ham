@@ -1,0 +1,25 @@
+// 范畴：组合范畴、枚举范畴、交、isnt、as、subseteq/subset
+
+Point = { x: Int, y: Int }
+p = { x = 1, y = 2 }
+pExtra = { x = 1, y = 2, z = 3 }   // 多出的键不影响匹配
+pm = p is Point                // true
+pmx = pExtra is Point          // true
+pmBad = { x = 1 } is Point     // false（缺 y）
+pmType = { x = 1, y = "s" } is Point  // false（y 类型不符）
+
+Color = { 1, 2, 3 }
+c2 = 2 is Color                // true
+c5 = 5 isnt Color              // true
+
+inter = 5 is (Int & Anything)  // true
+interNone = 5 is (Int & Float) // false
+
+asOk = 5 as Int                // 5
+asBad = "s" as Int             // {}（不输出）
+
+sub1 = Int subseteq (Int | Float)   // true
+sub2 = (Int | Float) subseteq Int   // false
+sub3 = Int subset (Int | Float)     // true（真子集）
+sub4 = Int subset Int               // false（相等非真子集）
+sub5 = Int subseteq Anything        // true

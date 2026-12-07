@@ -427,18 +427,19 @@ V Evaluator::evalBinary(const ast::Binary& b, const EnvPtr& env) {
     // 种子期最小实现：内建同名、并集分配
     std::function<bool(const CatPtr&, const CatPtr&)> sub =
         [&](const CatPtr& a, const CatPtr& c) -> bool {
+      if (auto* bc = std::get_if<CatV::Builtin>(&c->v)) {
+        // Anything/Any/Something/Sth 是顶范畴：任何范畴都是其子范畴
+        const auto& name = bc->name;
+        if (name == "Anything" || name == "Any" || name == "Something" ||
+            name == "Sth")
+          return true;
+      }
       if (auto* ba = std::get_if<CatV::Builtin>(&a->v))
         if (auto* bc = std::get_if<CatV::Builtin>(&c->v)) return ba->name == bc->name;
       if (auto* u = std::get_if<CatV::Union>(&c->v))
         return sub(a, u->a) || sub(a, u->b);
       if (auto* u = std::get_if<CatV::Union>(&a->v))
         return sub(u->a, c) && sub(u->b, c);
-      if (std::get_if<CatV::Builtin>(&c->v)) {
-        const auto& name = std::get<CatV::Builtin>(c->v).name;
-        if (name == "Anything" || name == "Any" || name == "Something" ||
-            name == "Sth")
-          return true;
-      }
       return false;
     };
     bool le = sub(*lc, *rc);

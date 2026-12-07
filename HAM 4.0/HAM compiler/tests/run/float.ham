@@ -1,0 +1,5 @@
+// 运行 golden：Int 符号值提升为 double 参与浮点运算（sitofp + fmul + printf %f）
+{ os } = import("os")
+os = os.inputInt
+n = os.value
+main = os.output(n * 1.5)

@@ -1,0 +1,12 @@
+ifStr = 1
+ifArr = 1
+ifArrE = 2
+notStr = true
+strIdx = 'a'
+strLen = 3
+arrOob = true
+strOob = true
+ux = 7
+ux2 = 8
+genC = <function>
+gc1 = 3

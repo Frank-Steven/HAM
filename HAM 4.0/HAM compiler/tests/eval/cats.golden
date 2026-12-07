@@ -1,0 +1,18 @@
+Point = { x: Int, y: Int }
+p = { x = 1, y = 2 }
+pExtra = { x = 1, y = 2, z = 3 }
+pm = true
+pmx = true
+pmBad = false
+pmType = false
+Color = { 1, 2, 3 }
+c2 = true
+c5 = true
+inter = true
+interNone = false
+asOk = 5
+sub1 = true
+sub2 = false
+sub3 = true
+sub4 = false
+sub5 = true

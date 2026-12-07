@@ -1,0 +1,15 @@
+// {} 语义：只匹配 Nothing、运算/调用得 {}、写空值删键（故 {} 结果不出现在输出中）
+
+e1 = {} + 1                  // {}（不输出）
+e2 = {}()                    // {}（不输出）
+e3 = {}.x                    // {}（不输出）
+neq = 1 == {}                // {}（不输出）
+
+bothEmpty = {} == {}         // true
+notEmpty = !{}               // {}（!{} = {}，不输出）
+isNothing = {} is Nothing    // true
+isInt = {} is Int            // false
+arrNothing = [] is Nothing   // false（[] 是数组，不是 {}）
+emptyArr = [] == {}          // {}（与 {} 比较得 {}，不输出）
+undef = nosuchname == {}     // true（未定义名称默认为 {}）
+ifEmpty = if ({}) 1 else 2   // 2

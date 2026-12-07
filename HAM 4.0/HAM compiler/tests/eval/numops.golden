@@ -1,0 +1,14 @@
+divExact = 2
+divFloat = 3.5
+mod = 1
+fmod = 1.5
+neg = -5
+negComb = { a = -1, b = -2 }
+sp1 = -1
+sp2 = 0
+sp3 = 1
+charCmp = true
+strCmp = true
+strEq = true
+strNe = true
+boolEq = true

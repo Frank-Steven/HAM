@@ -234,11 +234,12 @@ ast::P Parser::parsePrefix() {
   }
   case TokenKind::Char: {
     take();
-    return ast::make(ast::CharLit{t.text.empty() ? '\0' : t.text[0]}, t.line, t.col);
+    return parsePostfix(
+        ast::make(ast::CharLit{t.text.empty() ? '\0' : t.text[0]}, t.line, t.col));
   }
   case TokenKind::String: {
     take();
-    return ast::make(ast::StrLit{t.text}, t.line, t.col);
+    return parsePostfix(ast::make(ast::StrLit{t.text}, t.line, t.col));
   }
   case TokenKind::True:
   case TokenKind::False: {

@@ -1,0 +1,5 @@
+// 运行 golden：符号值的 && 逻辑运算（i1 经 zext 输出）
+{ os } = import("os")
+os = os.inputInt
+n = os.value
+main = os.output((n > 3) && (n < 10))

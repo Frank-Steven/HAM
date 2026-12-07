@@ -1,0 +1,4 @@
+// 错误用例：seed 不支持运行时字符串拼接（只在编译模式建图时发生）
+{ os } = import("os")
+os = os.input
+main = os.output(os.value + "!")

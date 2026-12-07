@@ -1,0 +1,22 @@
+// 数值与比较运算：整除、浮点除、取余、<=>、char/string 比较
+
+divExact = 6 / 3             // 2（整除得 Int）
+divFloat = 7 / 2             // 3.5
+divZero = 1 / 0              // {}（不输出）
+modZero = 5 % 0              // {}（不输出）
+mod = 7 % 3                  // 1
+fmod = 7.5 % 2               // 1.5（fmod）
+neg = -5                     // -5
+negComb = -{ a = 1, b = 2 }  // { a = -1, b = -2 }
+
+sp1 = 1 <=> 2                // -1
+sp2 = 2 <=> 2                // 0
+sp3 = 3 <=> 2                // 1
+
+charCmp = 'a' < 'b'          // true
+strCmp = "abc" < "abd"       // true
+strEq = "ham" == "ham"       // true
+strNe = "ham" != "HAM"       // true
+boolEq = true == true        // true
+combEq = { x = 1 } == { x = 1 }  // {}（组合不在 == 定义域，不输出）
+fnEq = (x => x) == (x => x)      // {}（函数不在 == 定义域，不输出）
