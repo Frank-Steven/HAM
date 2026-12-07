@@ -214,7 +214,15 @@ bad = (d0) =>
   d0 |> open // 错误，重复使用令牌。d0 已经被用在 ringBell 中。
 ```
 
-`<|` 分支里，一个令牌最多进一个分支，每个分支各拿一个令牌。`choice` 里的令牌也一样。
+类型检查器会拒绝这个定义，因为 `d0` 被用了两次。
+
+纯值不受这个限制。`Int`、普通组合、`choice` 的纯分支都可以随便用。
+
+函数应用 `f(a)` 里，`f` 和 `a` 不能同时使用同一个令牌。`let { x = e1, y = e2 } in body` 也一样：`e1`、`e2`、`body` 各自用的令牌必须互不相交。绑定出来的 `x` / `y` 如果含令牌，也按仿射处理。模式条目 `@{ ... } = e` 同理：`e` 只求值一次，拆出来的键各自受约束。
+
+`<|` 分支里，一个令牌最多进一个分支，每个分支各拿一个。含令牌的组合不能整体复制。纯键投影不受限，带令牌的键投影消耗该键。含令牌的 `choice` 也按仿射处理，case 消去消耗一次。
+
+闭包捕获令牌时，闭包本身也是仿射的。
 
 ## 纯模型与运行时
 
@@ -257,7 +265,7 @@ channelRecv: <A: Type>(Channel(A)) -> A
 
 `Actor(M)` 是 `actor` 句柄，`M` 是消息类型。`spawn(initial, handler)` 创建 `actor`，`handler` 是 `(状态, 消息) -> 新状态`。`actor` 的状态对外不可见，只能通过消息交互。
 
-每个 `actor` 的 `mailbox` 按发送顺序处理；跨 `actor` 没有全局顺序。`actorSend` 异步投递，`actorStop` 请求停止，`actorJoin` 等 `actor` 退出。
+每个 `actor` 的 `mailbox` 按发送顺序处理。跨 `actor` 没有全局顺序。`actorSend` 异步投递，`actorStop` 请求停止，`actorJoin` 等 `actor` 退出。
 
 `channel()` 返回发送端和接收端。`channelSend` 投递消息，`channelRecv` 阻塞等待。`Channel(A)` 是普通句柄，可以复制。多个生产者、多个消费者共享同一个 `channel`，唯一性由程序员保证。
 
