@@ -65,6 +65,7 @@ isStrLit = <function>
 litText = <function>
 emitStrConcat = <function>
 stBoundsCheck = <function>
+emitCoerce = <function>
 arrLenOpnd = <function>
 emitArrayAt = <function>
 emitStrAt = <function>
