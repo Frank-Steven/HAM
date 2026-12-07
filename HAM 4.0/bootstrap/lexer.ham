@@ -1,0 +1,109 @@
+// ===== HAM 4.0 seed 词法器（HAM 自描述）=====
+// 运行于 hamc --eval（bootstrap 阶段一：解释器承载，不依赖编译模式的运行时字符串库）
+//
+// 输入：源码字符串；输出：token 数组，token = { kind = "...", text = "..." }
+// kind ∈ int / float / char / string / ident / op / newline / bad
+//
+// 已知简化（v0）：
+// - 递归按字符下降，大文件会栈溢出（阶段二编译为原生代码后消除）
+// - token 不带 line/col（v0 先验证表达力，位置信息后补）
+// - 字符串/字符字面量假定闭合良好（seed 词法器已拒绝坏源码，这里面向良构输入）
+
+// ---- 字符分类 ----
+
+isDigit = c => ('0' <= c) && (c <= '9')
+isAlpha = c => (('a' <= c) && (c <= 'z')) || (('A' <= c) && (c <= 'Z')) || (c == '_')
+isAlnum = c => isAlpha(c) || isDigit(c)
+isHSpace = c => (c == ' ') || (c == '\t') || (c == '\r')
+
+// ---- 工具 ----
+
+member = (x, arr) => Array.fold(arr, false, (found, e) => found || (e == x))
+
+// 取子串：从 i 起至多 n 个字符（越界截断）
+substr <- (src, i, n) =>
+  if ((n <= 0) || (i >= Array.length(src))) ""
+  else src[i] + substr(src, i + 1, n - 1)
+
+// ---- 各类 token 的扫描器：均返回 { i = <结束位置>, text = <文本> } ----
+
+scanIdent <- (src, i, acc) =>
+  if (isAlnum(src[i])) scanIdent(src, i + 1, acc + src[i])
+  else { i = i, text = acc }
+
+// 数字：整数部分 + 可选 .小数（. 后必须是数字，否则 . 留给运算符）
+scanNumber = (src, i) =>
+  let { ri = scanInt(src, i, "") } in
+  if ((src[ri.i] == '.') && isDigit(src[ri.i + 1]))
+    let { rf = scanInt(src, ri.i + 1, "") } in
+      { i = rf.i, text = ri.text + "." + rf.text, kind = "float" }
+  else { i = ri.i, text = ri.text, kind = "int" }
+
+scanInt <- (src, i, acc) =>
+  if (isDigit(src[i])) scanInt(src, i + 1, acc + src[i])
+  else { i = i, text = acc }
+
+// 转义字符解码（\ 后的字符 -> 实际字符）
+escapeOf = c =>
+  if (c == 'n') '\n'
+  else if (c == 't') '\t'
+  else if (c == 'r') '\r'
+  else if (c == '0') '\0'
+  else c
+
+// 字符串字面量：i 在开引号之后
+scanString <- (src, i, acc) =>
+  if (i >= Array.length(src)) { i = i, text = acc }
+  else if (src[i] == '"') { i = i + 1, text = acc }
+  else if (src[i] == '\\') scanString(src, i + 2, acc + escapeOf(src[i + 1]))
+  else scanString(src, i + 1, acc + src[i])
+
+// 字符字面量：i 在开引号之后（'x' 三字符；'\n' 四字符）
+// 注意：组合字面量的键按顺序可见——先算 text（用旧的 i），再覆写 i
+scanChar = (src, i) =>
+  if (src[i] == '\\') { text = "" + escapeOf(src[i + 1]), i = i + 3 }
+  else { text = "" + src[i], i = i + 2 }
+
+// 行注释：跳到换行符（不含），由主循环发出 newline token
+skipComment <- (src, i) =>
+  if ((i >= Array.length(src)) || (src[i] == '\n')) i
+  else skipComment(src, i + 1)
+
+// ---- 运算符：最长匹配 ----
+
+ops4 = ["...."]
+ops3 = ["<=>", "..."]
+ops2 = ["<-", "<|", "|>", "<~", "->", "=>", "<=", ">=", "==", "!=", "&&", "||"]
+ops1 = ["+", "-", "*", "/", "%", "<", ">", "=", ".", ",", "(", ")", "{", "}",
+        "[", "]", "$", "`", "!", "~", "|", "&", ":", "#"]
+
+matchOp = (src, i) =>
+  if (member(substr(src, i, 4), ops4)) substr(src, i, 4)
+  else if (member(substr(src, i, 3), ops3)) substr(src, i, 3)
+  else if (member(substr(src, i, 2), ops2)) substr(src, i, 2)
+  else if (member(substr(src, i, 1), ops1)) substr(src, i, 1)
+  else ""
+
+// ---- 主循环 ----
+
+tok = (kind, text) => { kind = kind, text = text }
+
+lex <- (src, i, acc) =>
+  if (i >= Array.length(src)) acc
+  else if (isHSpace(src[i])) lex(src, i + 1, acc)
+  else if (src[i] == '\n') lex(src, i + 1, acc + [tok("newline", "")])
+  else if (substr(src, i, 2) == "//") lex(src, skipComment(src, i), acc)
+  else if (isAlpha(src[i]))
+    let { r = scanIdent(src, i, "") } in lex(src, r.i, acc + [tok("ident", r.text)])
+  else if (isDigit(src[i]))
+    let { r = scanNumber(src, i) } in lex(src, r.i, acc + [tok(r.kind, r.text)])
+  else if (src[i] == '"')
+    let { r = scanString(src, i + 1, "") } in lex(src, r.i, acc + [tok("string", r.text)])
+  else if (src[i] == '\'')
+    let { r = scanChar(src, i + 1) } in lex(src, r.i, acc + [tok("char", r.text)])
+  else
+    let { o = matchOp(src, i) } in
+    if (o == "") lex(src, i + 1, acc + [tok("bad", "" + src[i])])
+    else lex(src, i + Array.length(o), acc + [tok("op", o)])
+
+tokenize = src => lex(src, 0, [])

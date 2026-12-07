@@ -23,3 +23,6 @@ jobs:
 
       - name: Test
         run: ctest --test-dir build --output-on-failure
+
+      - name: Bootstrap tests (HAM 自描述词法器)
+        run: bash "HAM 4.0/bootstrap/test.sh" "$(pwd)/build/hamc"

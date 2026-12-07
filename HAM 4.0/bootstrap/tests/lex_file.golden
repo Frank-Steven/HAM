@@ -1,0 +1,27 @@
+ident(greet) op(=) str("ha") op(+) char('m') nl ident(pi2) op(=) float(3.14) op(*) int(2) nlisDigit = <function>
+isAlpha = <function>
+isAlnum = <function>
+isHSpace = <function>
+member = <function>
+substr = <function>
+scanIdent = <function>
+scanNumber = <function>
+scanInt = <function>
+escapeOf = <function>
+scanString = <function>
+scanChar = <function>
+skipComment = <function>
+ops4 = ["...."]
+ops3 = ["<=>", "..."]
+ops2 = ["<-", "<|", "|>", "<~", "->", "=>", "<=", ">=", "==", "!=", "&&", "||"]
+ops1 = ["+", "-", "*", "/", "%", "<", ">", "=", ".", ",", "(", ")", "{", "}", "[", "]", "$", "`", "!", "~", "|", "&", ":", "#"]
+matchOp = <function>
+tok = <function>
+lex = <function>
+tokenize = <function>
+showTok = <function>
+showToks = <function>
+os = { output = <native>, input = <native>, inputInt = <native>, random = <native>, readFile = <native>, writeFile = <native>, value = "greet = "ha" + 'm'  // 字符串与字符
+pi2 = 3.14 * 2
+" }
+main = { output = <native>, input = <native>, inputInt = <native>, random = <native>, readFile = <native>, writeFile = <native>, value = {} }

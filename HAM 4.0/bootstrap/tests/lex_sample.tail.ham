@@ -1,0 +1,13 @@
+// 测试主体（拼在 lexer.ham 之后）：对一段 seed 源码分词并打印 token 流
+
+showTok = t =>
+  if (t.kind == "newline") "nl"
+  else if (t.kind == "string") "str(\"" + t.text + "\")"
+  else t.kind + "(" + t.text + ")"
+
+showToks = arr => Array.fold(arr, "", (acc, t) =>
+  if (acc == "") showTok(t) else acc + " " + showTok(t))
+
+{ os } = import("os")
+sample = "fact <- (n: Int) -> Int => if (n <= 1) 1 else n * fact(n - 1) // 尾注释\nresult = fact(5) + 1.5\n"
+main = os.output(showToks(tokenize(sample)))

@@ -264,6 +264,7 @@ Token Lexer::lexChar() {
     switch (e) {
     case 'n': text = "\n"; break;
     case 't': text = "\t"; break;
+    case 'r': text = "\r"; break;
     case '0': text = std::string(1, '\0'); break;
     case '\\': text = "\\"; break;
     case '\'': text = "'"; break;
@@ -296,6 +297,7 @@ Token Lexer::lexString() {
       switch (e) {
       case 'n': text += '\n'; break;
       case 't': text += '\t'; break;
+      case 'r': text += '\r'; break;
       case '0': text += '\0'; break;
       case '\\': text += '\\'; break;
       case '"': text += '"'; break;
