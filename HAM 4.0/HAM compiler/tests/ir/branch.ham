@@ -1,0 +1,5 @@
+// IR golden：符号条件下的 if 分支（br/phi 控制流合并）
+{ os } = import("os")
+os = os.random
+n = os.value
+main = os.output(if (n > 5) "big" else "small")

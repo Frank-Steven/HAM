@@ -22,6 +22,41 @@ case "$MODE" in
       exit 1
     fi
     ;;
+  ir)
+    out=$("$HAMC" "$CASE" --emit=- 2>&1)
+    code=$?
+    if [ "$code" -ne 0 ]; then
+      echo "FAIL(退出码 $code): $CASE"
+      echo "$out"
+      exit 1
+    fi
+    if ! diff -u "$GOLDEN" <(printf '%s\n' "$out"); then
+      echo "FAIL(输出与 golden 不一致): $CASE"
+      exit 1
+    fi
+    ;;
+  run)
+    # 编译为可执行文件并运行，stdout 与 golden 一致；可用同名 .stdin 文件喂输入
+    tmpdir=$(mktemp -d)
+    trap 'rm -rf "$tmpdir"' EXIT
+    err=$("$HAMC" "$CASE" --exe="$tmpdir/a.out" 2>&1)
+    code=$?
+    if [ "$code" -ne 0 ]; then
+      echo "FAIL(编译失败，退出码 $code): $CASE"
+      echo "$err"
+      exit 1
+    fi
+    stdin_file="${CASE%.ham}.stdin"
+    if [ -f "$stdin_file" ]; then
+      out=$("$tmpdir/a.out" < "$stdin_file")
+    else
+      out=$("$tmpdir/a.out")
+    fi
+    if ! diff -u "$GOLDEN" <(printf '%s\n' "$out"); then
+      echo "FAIL(运行输出与 golden 不一致): $CASE"
+      exit 1
+    fi
+    ;;
   error)
     out=$("$HAMC" "$CASE" --eval 2>&1)
     code=$?

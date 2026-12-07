@@ -1,0 +1,4 @@
+// 运行 golden：输入一行，原样输出
+{ os } = import("os")
+os = os.input
+main = os.output(os.value)

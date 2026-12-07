@@ -1,14 +1,24 @@
 #pragma once
 
 #include "ast.hpp"
+#include "ir.hpp"
 #include "value.hpp"
 
 #include <iosfwd>
+#include <unordered_map>
+#include <vector>
 
 namespace ham {
 
-// 树遍历求值器：实现自举子集的运行语义。
-// 说明：
+// 树遍历求值器：实现自举子集的运行语义，同时兼作编译期建图器。
+//
+// 两种模式：
+// - evalProgram：急求值整个顶层组合（--eval 调试模式）
+// - emitProgram：从入口出发惰性求值（--emit/--exe 编译模式），
+//   神谕调用不求值副作用，而是向 IrBuilder 追加基本块指令；
+//   依赖运行时输入的值以 IrRef（SSA 引用）形式参与运算
+//
+// 语义约定：
 // - 严格匹配：实参与形参数量不一致即类型错误（CompileError）
 // - {} 只匹配 Nothing；调用 {} 得 {}；未定义运算域返回 {}
 // - 组合拆散：算术运算对组合逐键广播
@@ -18,6 +28,9 @@ class Evaluator {
 public:
   // 求值整个程序（顶层组合），返回顶层组合值
   V evalProgram(const ast::Program& prog);
+
+  // 编译模式：从入口出发惰性建图，返回入口表达式的值（通常为 monad 令牌）
+  V emitProgram(const ast::Program& prog, const std::string& entry, IrBuilder& ir);
 
   V eval(const ast::Expr& e, const EnvPtr& env);
   V callValue(const V& fn, std::vector<V> args, std::size_t line, std::size_t col);
@@ -35,14 +48,39 @@ private:
   // 宽松求范畴：不是范畴值（如未绑定的泛型参数）时返回 nullptr
   CatPtr tryEvalCat(const ast::Expr& e, const EnvPtr& env);
 
-  V arith(TokenKind op, const V& a, const V& b);
-  V compare(TokenKind op, const V& a, const V& b);
-  V callNative(Native n, std::vector<V>& args, std::size_t line, std::size_t col);
+  V arith(TokenKind op, const V& a, const V& b, std::size_t line, std::size_t col);
+  V compare(TokenKind op, const V& a, const V& b, std::size_t line, std::size_t col);
+  V callNative(const FuncV& f, std::vector<V>& args, std::size_t line, std::size_t col);
 
   EnvPtr rootEnv();
 
+  // ---- 编译模式（IR 建图）----
+
+  struct Opnd {
+    std::string text;
+    IrTy ty;
+  };
+
+  V lookupLazy(const std::string& name);
+  V osComb();
+  V advanceToken(const FuncV& f, V value, std::size_t line, std::size_t col);
+  void emitPrint(const V& v, std::size_t line, std::size_t col);
+
+  Opnd toOpnd(const V& v, std::size_t line, std::size_t col);
+  Opnd promote(Opnd a, IrTy ty);
+  V arithIR(TokenKind op, const V& a, const V& b, std::size_t line, std::size_t col);
+  V compareIR(TokenKind op, const V& a, const V& b, std::size_t line, std::size_t col);
+  V logicIR(TokenKind op, const V& a, const V& b, std::size_t line, std::size_t col);
+  std::string condToI1(const V& v, std::size_t line, std::size_t col);
+  V branchIf(const ast::If& node, const std::string& condName, const EnvPtr& env);
+
   [[noreturn]] void failAt(std::size_t line, std::size_t col,
                            const std::string& msg) const;
+
+  IrBuilder* ir_ = nullptr; // 非空 = 编译模式
+  EnvPtr compileEnv_;
+  // 惰性声明表：键名 -> 声明栈（后者覆写前者），求值时弹出
+  std::unordered_map<std::string, std::vector<const ast::Decl*>> lazyDecls_;
 };
 
 void printValue(const V& v, std::ostream& os);

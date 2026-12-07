@@ -223,6 +223,8 @@ void printValue(const V& v, std::ostream& os) {
           os << "]";
         } else if constexpr (std::is_same_v<T, FuncV>) {
           os << (x.isNative ? "<native>" : "<function>");
+        } else if constexpr (std::is_same_v<T, IrRef>) {
+          os << "<ssa " << x.name << ": " << irTyName(x.ty) << ">";
         } else if constexpr (std::is_same_v<T, CatPtr>) {
           printCat(x, os);
         }

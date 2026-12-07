@@ -1,0 +1,3 @@
+// 运行 golden：常量算术经 IR 输出
+{ os } = import("os")
+main = os.output(6 * 7)

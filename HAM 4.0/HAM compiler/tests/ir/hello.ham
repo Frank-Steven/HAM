@@ -1,0 +1,3 @@
+// IR golden：最小的神谕输出程序
+{ os } = import("os")
+main = os.output("hello, HAM!")

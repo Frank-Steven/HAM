@@ -11,6 +11,7 @@ add_executable(hamc
   src/parser.cpp
   src/dump.cpp
   src/eval.cpp
+  src/ir.cpp
 )
 
 target_include_directories(hamc PRIVATE src)
@@ -24,7 +25,7 @@ endif()
 enable_testing()
 find_program(BASH_PROGRAM bash)
 if(BASH_PROGRAM)
-  foreach(mode eval ast tokens error)
+  foreach(mode eval ast tokens ir run error)
     file(GLOB cases CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/tests/${mode}/*.ham")
     foreach(case_file ${cases})
       get_filename_component(case_name "${case_file}" NAME_WE)

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "ast.hpp"
+#include "ir.hpp"
 
 #include <memory>
 #include <string>
@@ -16,7 +17,7 @@ using V = std::shared_ptr<Value>;
 struct Env;
 using EnvPtr = std::shared_ptr<Env>;
 
-// 内建函数（Array API）
+// 内建函数（Array API 与神谕）
 enum class Native {
   ArrayAt,
   ArrayModify,
@@ -25,6 +26,10 @@ enum class Native {
   ArrayMap,
   ArrayFilter,
   ArrayFold,
+  Import,
+  OsOutput,
+  OsInput,
+  OsRandom,
 };
 
 // 组合值：保持插入顺序，覆写时已按键去重
@@ -50,6 +55,7 @@ struct FuncV {
   Native native = Native::ArrayAt;           // 仅 isNative 时有效
   const ast::Lambda* lambda = nullptr;       // 非 native 时有效，指向 Program 持有的 AST
   EnvPtr env;
+  V capture; // 神谕函数捕获的宿主组合（世界令牌），可为空
 };
 
 // 范畴值
@@ -66,10 +72,10 @@ struct CatV {
   std::variant<Builtin, Enum, Comb, Union, Inter, Func> v;
 };
 
-// std::monostate 表示 {}（空组合）
+// std::monostate 表示 {}（空组合）；IrRef 表示编译期未知、运行时才有的 SSA 值
 struct Value {
   std::variant<std::monostate, long long, double, char, std::string, bool,
-               CombV, ArrayV, FuncV, CatPtr>
+               CombV, ArrayV, FuncV, CatPtr, IrRef>
       v;
 };
 

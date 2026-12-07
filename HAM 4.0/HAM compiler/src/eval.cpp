@@ -4,6 +4,7 @@
 
 #include <cmath>
 #include <functional>
+#include <iostream>
 #include <ostream>
 
 namespace ham {
@@ -47,6 +48,10 @@ const char* nativeName(Native n) {
   case Native::ArrayMap: return "Array.map";
   case Native::ArrayFilter: return "Array.filter";
   case Native::ArrayFold: return "Array.fold";
+  case Native::Import: return "import";
+  case Native::OsOutput: return "os.output";
+  case Native::OsInput: return "os.input";
+  case Native::OsRandom: return "os.random";
   }
   return "<native>";
 }
@@ -54,6 +59,9 @@ const char* nativeName(Native n) {
 } // namespace
 
 bool Evaluator::truthy(const V& v) {
+  if (std::holds_alternative<IrRef>(v->v))
+    throw CompileError(
+        "eval: 符号值无法判定真假（seed：动态条件请用比较运算产生 Bool）");
   if (auto* x = std::get_if<bool>(&v->v)) return *x;
   if (auto* x = std::get_if<long long>(&v->v)) return *x != 0;
   if (auto* x = std::get_if<double>(&v->v)) return *x != 0.0;
@@ -85,6 +93,7 @@ EnvPtr Evaluator::rootEnv() {
                {"filter", nativeFn(Native::ArrayFilter)},
                {"fold", nativeFn(Native::ArrayFold)}};
   env->define("Array", makeVal(std::move(arr)));
+  env->define("import", nativeFn(Native::Import));
   return env;
 }
 
@@ -138,6 +147,8 @@ V Evaluator::eval(const ast::Expr& e, const EnvPtr& env) {
           return boolVal(node.v);
         } else if constexpr (std::is_same_v<T, ast::Ident>) {
           V found = env->lookup(node.name);
+          // 编译模式：未命中的名字尝试惰性声明表（入口驱动的按需求值）
+          if (!found && ir_) found = lookupLazy(node.name);
           return found ? found : emptyVal(); // 未定义名称默认为 {}
         } else if constexpr (std::is_same_v<T, ast::EmptyComb>) {
           return emptyVal();
@@ -203,7 +214,17 @@ V Evaluator::eval(const ast::Expr& e, const EnvPtr& env) {
           auto* comb = std::get_if<CombV>(&obj->v);
           if (!comb) return emptyVal();
           const V* found = comb->find(node.key);
-          return found ? *found : emptyVal();
+          if (!found) return emptyVal();
+          // 从组合中取出的神谕函数捕获宿主组合（世界令牌）
+          if (auto* fv = std::get_if<FuncV>(&(*found)->v); fv && fv->isNative) {
+            FuncV copy = *fv;
+            copy.capture = obj;
+            // 零参神谕与值等价（HAM：值和零参函数可以互相转化）：投影即调用
+            if (copy.native == Native::OsInput || copy.native == Native::OsRandom)
+              return callValue(makeVal(std::move(copy)), {}, e.line, e.col);
+            return makeVal(std::move(copy));
+          }
+          return *found;
           // TODO(seed): # 私有键的外部访问检查
         } else if constexpr (std::is_same_v<T, ast::Index>) {
           V obj = eval(*node.obj, env);
@@ -223,6 +244,9 @@ V Evaluator::eval(const ast::Expr& e, const EnvPtr& env) {
           return emptyVal();
         } else if constexpr (std::is_same_v<T, ast::If>) {
           V cond = eval(*node.cond, env);
+          // 编译模式 + 符号条件：发射 br/phi 控制流
+          if (ir_ && std::holds_alternative<IrRef>(cond->v))
+            return branchIf(node, condToI1(cond, e.line, e.col), env);
           if (truthy(cond)) return eval(*node.then, env);
           if (node.els) return eval(*node.els, env);
           return emptyVal();
@@ -322,13 +346,20 @@ V Evaluator::evalBinary(const ast::Binary& b, const EnvPtr& env) {
   case TokenKind::Star:
   case TokenKind::Slash:
   case TokenKind::Percent:
-    return arith(op, lhs, rhs);
+    return arith(op, lhs, rhs, b.lhs->line, b.lhs->col);
   case TokenKind::Lt:
   case TokenKind::Gt:
   case TokenKind::Le:
   case TokenKind::Ge:
   case TokenKind::Spaceship:
-    return compare(op, lhs, rhs);
+    return compare(op, lhs, rhs, b.lhs->line, b.lhs->col);
+  case TokenKind::AndAnd:
+  case TokenKind::OrOr:
+    if (ir_ && (std::holds_alternative<IrRef>(lhs->v) ||
+                std::holds_alternative<IrRef>(rhs->v)))
+      return logicIR(op, lhs, rhs, b.lhs->line, b.lhs->col);
+    if (op == TokenKind::AndAnd) return boolVal(truthy(lhs) && truthy(rhs));
+    return boolVal(truthy(lhs) || truthy(rhs));
   case TokenKind::Eq:
   case TokenKind::Ne: {
     V eq;
@@ -349,10 +380,6 @@ V Evaluator::evalBinary(const ast::Binary& b, const EnvPtr& env) {
     if (op == TokenKind::Ne && !isEmpty(eq)) return boolVal(!truthy(eq));
     return eq;
   }
-  case TokenKind::AndAnd:
-    return boolVal(truthy(lhs) && truthy(rhs));
-  case TokenKind::OrOr:
-    return boolVal(truthy(lhs) || truthy(rhs));
   case TokenKind::Bar: { // |
     auto* lc = std::get_if<CatPtr>(&lhs->v);
     auto* rc = std::get_if<CatPtr>(&rhs->v);
@@ -421,7 +448,8 @@ V Evaluator::evalBinary(const ast::Binary& b, const EnvPtr& env) {
   }
 }
 
-V Evaluator::arith(TokenKind op, const V& a, const V& b) {
+V Evaluator::arith(TokenKind op, const V& a, const V& b, std::size_t line,
+                   std::size_t col) {
   // 组合拆散：逐键参与运算
   if (auto* lc = std::get_if<CombV>(&a->v)) {
     CombV out;
@@ -430,23 +458,28 @@ V Evaluator::arith(TokenKind op, const V& a, const V& b) {
         const V* vb = rc->find(k);
         if (!vb)
           throw CompileError("eval: type error: 组合运算的键集合不一致（缺 " + k + "）");
-        out.set(k, arith(op, va, *vb));
+        out.set(k, arith(op, va, *vb, line, col));
       }
       for (auto& [k, vb] : rc->items)
         if (!lc->find(k))
           throw CompileError("eval: type error: 组合运算的键集合不一致（多 " + k + "）");
     } else {
-      for (auto& [k, va] : lc->items) out.set(k, arith(op, va, b));
+      for (auto& [k, va] : lc->items) out.set(k, arith(op, va, b, line, col));
     }
     return makeVal(std::move(out));
   }
   if (auto* rc = std::get_if<CombV>(&b->v)) {
     CombV out;
-    for (auto& [k, vb] : rc->items) out.set(k, arith(op, a, vb));
+    for (auto& [k, vb] : rc->items) out.set(k, arith(op, a, vb, line, col));
     return makeVal(std::move(out));
   }
 
   if (isEmpty(a) || isEmpty(b)) return emptyVal();
+
+  // 编译模式 + 符号操作数：发射 IR 指令
+  if (ir_ && (std::holds_alternative<IrRef>(a->v) ||
+              std::holds_alternative<IrRef>(b->v)))
+    return arithIR(op, a, b, line, col);
 
   if (isNum(a) && isNum(b)) {
     bool bothInt = std::holds_alternative<long long>(a->v) &&
@@ -493,7 +526,13 @@ V Evaluator::arith(TokenKind op, const V& a, const V& b) {
   return emptyVal(); // 未定义运算域 → {}
 }
 
-V Evaluator::compare(TokenKind op, const V& a, const V& b) {
+V Evaluator::compare(TokenKind op, const V& a, const V& b, std::size_t line,
+                     std::size_t col) {
+  // 编译模式 + 符号操作数：发射 IR 指令
+  if (ir_ && (std::holds_alternative<IrRef>(a->v) ||
+              std::holds_alternative<IrRef>(b->v)))
+    return compareIR(op, a, b, line, col);
+
   auto cmp3 = [&](int c) -> V {
     switch (op) {
     case TokenKind::Lt: return boolVal(c < 0);
@@ -523,7 +562,7 @@ V Evaluator::callValue(const V& fn, std::vector<V> args, std::size_t line,
   auto* f = std::get_if<FuncV>(&fn->v);
   if (!f)
     failAt(line, col, "type error: 调用非函数");
-  if (f->isNative) return callNative(f->native, args, line, col);
+  if (f->isNative) return callNative(*f, args, line, col);
 
   const ast::Lambda* lam = f->lambda;
   for (auto& p : lam->params)
@@ -618,8 +657,9 @@ bool Evaluator::matchCat(const V& v, const CatPtr& c) {
   return false;
 }
 
-V Evaluator::callNative(Native n, std::vector<V>& args, std::size_t line,
+V Evaluator::callNative(const FuncV& f, std::vector<V>& args, std::size_t line,
                         std::size_t col) {
+  const Native n = f.native;
   auto need = [&](std::size_t count) {
     if (args.size() != count)
       failAt(line, col, std::string("type error: ") + nativeName(n) + " 期望 " +
@@ -695,8 +735,348 @@ V Evaluator::callNative(Native n, std::vector<V>& args, std::size_t line,
     for (auto& item : arr->items) acc = callValue(args[2], {acc, item}, line, col);
     return acc;
   }
+  case Native::Import: {
+    need(1);
+    auto* name = std::get_if<std::string>(&args[0]->v);
+    if (!name) failAt(line, col, "import 的参数必须是字符串字面量");
+    // 模块组合：import("os") 返回 { os = <世界令牌> }
+    if (*name == "os") {
+      CombV mod;
+      mod.items = {{"os", osComb()}};
+      return makeVal(std::move(mod));
+    }
+    failAt(line, col,
+           "未知模块: " + *name + "（HAM 4.0 技术路线为 LLVM IR，cl 已废弃）");
+  }
+  case Native::OsOutput: {
+    need(1);
+    if (ir_) {
+      emitPrint(args[0], line, col);
+    } else {
+      // eval 模式：真实输出（字符串不带引号）
+      if (auto* s = std::get_if<std::string>(&args[0]->v))
+        std::cout << *s << std::flush;
+      else if (auto* i = std::get_if<long long>(&args[0]->v))
+        std::cout << *i << std::flush;
+      else if (auto* d = std::get_if<double>(&args[0]->v))
+        std::cout << *d << std::flush;
+      else if (auto* c = std::get_if<char>(&args[0]->v))
+        std::cout << *c << std::flush;
+      else
+        failAt(line, col, "os.output 不支持该类型的值");
+    }
+    return advanceToken(f, emptyVal(), line, col);
+  }
+  case Native::OsInput: {
+    need(0);
+    V val;
+    if (ir_) {
+      ir_->needScanf();
+      ir_->emit("call i32 (ptr, ...) @scanf(ptr @.scanf.fmt, ptr @inbuf)");
+      val = makeVal(IrRef{"@inbuf", IrTy::Ptr});
+    } else {
+      std::string s;
+      std::getline(std::cin, s);
+      val = strVal(std::move(s));
+    }
+    return advanceToken(f, std::move(val), line, col);
+  }
+  case Native::OsRandom: {
+    need(0);
+    V val;
+    if (ir_) {
+      ir_->needRand();
+      std::string r = ir_->emitValue("call i32 @rand()");
+      val = makeVal(IrRef{ir_->emitValue("sext i32 " + r + " to i64"), IrTy::I64});
+    } else {
+      val = intVal(std::rand());
+    }
+    return advanceToken(f, std::move(val), line, col);
+  }
   }
   return emptyVal();
+}
+
+// ---- 编译模式（IR 建图）----
+
+V Evaluator::emitProgram(const ast::Program& prog, const std::string& entry,
+                         IrBuilder& ir) {
+  ir_ = &ir;
+  compileEnv_ = rootEnv();
+  for (const auto& decl : prog.decls) {
+    if (!decl.pattern.empty()) {
+      for (const auto& key : decl.pattern) lazyDecls_[key].push_back(&decl);
+    } else {
+      lazyDecls_[decl.name].push_back(&decl);
+    }
+  }
+  V entryV = lookupLazy(entry);
+  if (!entryV)
+    throw CompileError("eval: 找不到入口 '" + entry + "'");
+  return entryV;
+}
+
+V Evaluator::lookupLazy(const std::string& name) {
+  auto it = lazyDecls_.find(name);
+  if (it == lazyDecls_.end() || it->second.empty()) return nullptr;
+  // 弹出最新声明：右侧表达式中的同名引用自然落到更早的声明上（覆写语义）
+  const ast::Decl* d = it->second.back();
+  it->second.pop_back();
+  if (it->second.empty()) lazyDecls_.erase(it);
+
+  if (!d->pattern.empty()) {
+    V v = eval(*d->value, compileEnv_);
+    auto* comb = std::get_if<CombV>(&v->v);
+    if (!comb)
+      failAt(d->line, d->col, "type error: 提取声明的右侧不是组合");
+    for (const auto& key : d->pattern) {
+      const V* item = comb->find(key);
+      compileEnv_->define(key, item ? *item : emptyVal());
+    }
+    return compileEnv_->lookup(name);
+  }
+  if (d->recursive) compileEnv_->define(name, emptyVal());
+  V v = eval(*d->value, compileEnv_);
+  compileEnv_->define(name, v);
+  return v;
+}
+
+V Evaluator::osComb() {
+  CombV os;
+  os.items = {{"output", nativeFn(Native::OsOutput)},
+              {"input", nativeFn(Native::OsInput)},
+              {"random", nativeFn(Native::OsRandom)},
+              {"value", emptyVal()}};
+  return makeVal(std::move(os));
+}
+
+V Evaluator::advanceToken(const FuncV& f, V value, std::size_t line,
+                          std::size_t col) {
+  if (!f.capture)
+    failAt(line, col, "神谕函数必须从世界令牌上投影调用");
+  auto* comb = std::get_if<CombV>(&f.capture->v);
+  if (!comb) failAt(line, col, "世界令牌必须是组合");
+  CombV out = *comb;
+  // value 键允许为 {}，故不走 CombV::set（set 会删除空值键）
+  bool found = false;
+  for (auto& [k, item] : out.items)
+    if (k == "value") {
+      item = value;
+      found = true;
+    }
+  if (!found) out.items.emplace_back("value", std::move(value));
+  return makeVal(std::move(out));
+}
+
+namespace {
+
+// double 的 IR 字面量格式：必须含小数点或指数
+std::string fmtDouble(double x) {
+  char buf[40];
+  std::snprintf(buf, sizeof(buf), "%.17g", x);
+  std::string s = buf;
+  if (s.find('.') == std::string::npos && s.find('e') == std::string::npos &&
+      s.find("inf") == std::string::npos && s.find("nan") == std::string::npos)
+    s += ".0";
+  return s;
+}
+
+} // namespace
+
+Evaluator::Opnd Evaluator::toOpnd(const V& v, std::size_t line, std::size_t col) {
+  if (auto* i = std::get_if<long long>(&v->v))
+    return {std::to_string(*i), IrTy::I64};
+  if (auto* d = std::get_if<double>(&v->v)) return {fmtDouble(*d), IrTy::Double};
+  if (auto* b = std::get_if<bool>(&v->v)) return {*b ? "1" : "0", IrTy::I1};
+  if (auto* c = std::get_if<char>(&v->v))
+    return {std::to_string(static_cast<int>(*c)), IrTy::I8};
+  if (auto* s = std::get_if<std::string>(&v->v))
+    return {ir_->addGlobalString(*s), IrTy::Ptr};
+  if (auto* r = std::get_if<IrRef>(&v->v)) return {r->name, r->ty};
+  failAt(line, col, "seed: 该值无法参与运行时运算");
+}
+
+Evaluator::Opnd Evaluator::promote(Opnd a, IrTy ty) {
+  if (a.ty == ty) return a;
+  if (a.ty == IrTy::I64 && ty == IrTy::Double) {
+    // 常量直接重写为 double 字面量；符号值 sitofp
+    if (a.text.find_first_not_of("-0123456789") == std::string::npos)
+      return {fmtDouble(std::stod(a.text)), ty};
+    return {ir_->emitValue("sitofp i64 " + a.text + " to double"), ty};
+  }
+  if ((a.ty == IrTy::I8 || a.ty == IrTy::I1) && ty == IrTy::I64)
+    return {ir_->emitValue("zext " + std::string(irTyName(a.ty)) + " " + a.text +
+                           " to i64"),
+            ty};
+  return a;
+}
+
+V Evaluator::arithIR(TokenKind op, const V& a, const V& b, std::size_t line,
+                     std::size_t col) {
+  // 叶子发射器：组合广播已在 arith 中递归展开，到达这里的必是标量
+  Opnd x = toOpnd(a, line, col);
+  Opnd y = toOpnd(b, line, col);
+  if (x.ty == IrTy::Ptr || y.ty == IrTy::Ptr)
+    failAt(line, col, "seed: 暂不支持运行时字符串拼接（留给运行库）");
+  if (x.ty == IrTy::I1 || y.ty == IrTy::I1)
+    failAt(line, col, "type error: 布尔值不参与算术运算");
+
+  IrTy ty = (x.ty == IrTy::Double || y.ty == IrTy::Double) ? IrTy::Double : IrTy::I64;
+  x = promote(x, ty);
+  y = promote(y, ty);
+  bool isFloat = ty == IrTy::Double;
+  std::string instr;
+  switch (op) {
+  case TokenKind::Plus: instr = isFloat ? "fadd" : "add"; break;
+  case TokenKind::Minus: instr = isFloat ? "fsub" : "sub"; break;
+  case TokenKind::Star: instr = isFloat ? "fmul" : "mul"; break;
+  case TokenKind::Slash: instr = isFloat ? "fdiv" : "sdiv"; break;
+  case TokenKind::Percent: instr = isFloat ? "frem" : "srem"; break;
+  default: failAt(line, col, "internal: 非算术运算符进入 arithIR");
+  }
+  return makeVal(IrRef{ir_->emitValue(instr + " " + irTyName(ty) + " " + x.text +
+                                      ", " + y.text),
+                       ty});
+}
+
+V Evaluator::compareIR(TokenKind op, const V& a, const V& b, std::size_t line,
+                       std::size_t col) {
+  Opnd x = toOpnd(a, line, col);
+  Opnd y = toOpnd(b, line, col);
+  if (x.ty == IrTy::Ptr || y.ty == IrTy::Ptr)
+    failAt(line, col, "seed: 暂不支持运行时字符串比较");
+  IrTy ty = (x.ty == IrTy::Double || y.ty == IrTy::Double) ? IrTy::Double : IrTy::I64;
+  x = promote(x, ty);
+  y = promote(y, ty);
+  bool isFloat = ty == IrTy::Double;
+  std::string pred;
+  switch (op) {
+  case TokenKind::Lt: pred = isFloat ? "olt" : "slt"; break;
+  case TokenKind::Gt: pred = isFloat ? "ogt" : "sgt"; break;
+  case TokenKind::Le: pred = isFloat ? "ole" : "sle"; break;
+  case TokenKind::Ge: pred = isFloat ? "oge" : "sge"; break;
+  default: break;
+  }
+  std::string tyName = irTyName(ty);
+  if (op != TokenKind::Spaceship) {
+    std::string instr = (isFloat ? "fcmp " : "icmp ") + pred;
+    return makeVal(IrRef{ir_->emitValue(instr + " " + tyName + " " + x.text + ", " +
+                                        y.text),
+                         IrTy::I1});
+  }
+  // <=>：两次比较 + 两次 select
+  std::string lt = ir_->emitValue(std::string(isFloat ? "fcmp olt " : "icmp slt ") +
+                                  tyName + " " + x.text + ", " + y.text);
+  std::string gt = ir_->emitValue(std::string(isFloat ? "fcmp ogt " : "icmp sgt ") +
+                                  tyName + " " + x.text + ", " + y.text);
+  std::string s = ir_->emitValue("select i1 " + gt + ", i64 1, i64 0");
+  return makeVal(IrRef{ir_->emitValue("select i1 " + lt + ", i64 -1, i64 " + s),
+                       IrTy::I64});
+}
+
+V Evaluator::logicIR(TokenKind op, const V& a, const V& b, std::size_t line,
+                     std::size_t col) {
+  std::string x = condToI1(a, line, col);
+  std::string y = condToI1(b, line, col);
+  return makeVal(IrRef{ir_->emitValue(std::string(op == TokenKind::AndAnd ? "and" : "or") +
+                                      " i1 " + x + ", " + y),
+                       IrTy::I1});
+}
+
+std::string Evaluator::condToI1(const V& v, std::size_t line, std::size_t col) {
+  Opnd o = toOpnd(v, line, col);
+  if (o.ty == IrTy::I1) return o.text;
+  if (o.ty == IrTy::I64)
+    return ir_->emitValue("icmp ne i64 " + o.text + ", 0");
+  failAt(line, col, "type error: 条件须为 Bool 或 Int");
+}
+
+V Evaluator::branchIf(const ast::If& node, const std::string& condName,
+                      const EnvPtr& env) {
+  std::string thenL = ir_->freshLabel("then");
+  std::string elseL = ir_->freshLabel("else");
+  std::string mergeL = ir_->freshLabel("merge");
+  ir_->emit("br i1 " + condName + ", label %" + thenL + ", label %" + elseL);
+  ir_->beginBlock(thenL);
+  V tv = eval(*node.then, env);
+  std::string thenEnd = ir_->curLabel();
+  ir_->br(mergeL);
+  ir_->beginBlock(elseL);
+  V ev = node.els ? eval(*node.els, env) : emptyVal();
+  std::string elseEnd = ir_->curLabel();
+  ir_->br(mergeL);
+  ir_->beginBlock(mergeL);
+
+  if (isEmpty(tv) && isEmpty(ev)) return emptyVal();
+  if (isEmpty(tv) || isEmpty(ev))
+    failAt(node.then->line, node.then->col,
+           "seed: 符号条件下某分支为 {}，无法合并控制流");
+  Opnd x = toOpnd(tv, node.then->line, node.then->col);
+  Opnd y = toOpnd(ev, node.then->line, node.then->col);
+  if (x.ty != y.ty) {
+    if ((x.ty == IrTy::I64 && y.ty == IrTy::Double) ||
+        (x.ty == IrTy::Double && y.ty == IrTy::I64)) {
+      x = promote(x, IrTy::Double);
+      y = promote(y, IrTy::Double);
+    } else {
+      failAt(node.then->line, node.then->col,
+             "type error: if 两个分支的值类型不一致");
+    }
+  }
+  return makeVal(IrRef{ir_->emitValue(std::string("phi ") + irTyName(x.ty) + " [ " +
+                                      x.text + ", %" + thenEnd + " ], [ " + y.text +
+                                      ", %" + elseEnd + " ]"),
+                       x.ty});
+}
+
+void Evaluator::emitPrint(const V& v, std::size_t line, std::size_t col) {
+  ir_->needPrintf();
+  auto call = [&](const std::string& fmtGlobal, const std::string& ty,
+                  const std::string& val) {
+    ir_->emit("call i32 (ptr, ...) @printf(ptr " + fmtGlobal + ", " + ty + " " +
+              val + ")");
+  };
+  if (auto* s = std::get_if<std::string>(&v->v)) {
+    call("@.fmt.s", "ptr", ir_->addGlobalString(*s));
+    return;
+  }
+  if (auto* r = std::get_if<IrRef>(&v->v)) {
+    if (r->ty == IrTy::Ptr) {
+      call("@.fmt.s", "ptr", r->name);
+      return;
+    }
+    if (r->ty == IrTy::I64) {
+      call("@.fmt.d", "i64", r->name);
+      return;
+    }
+    if (r->ty == IrTy::Double) {
+      call("@.fmt.f", "double", r->name);
+      return;
+    }
+    if (r->ty == IrTy::I8) {
+      std::string w = ir_->emitValue("zext i8 " + r->name + " to i32");
+      call("@.fmt.c", "i32", w);
+      return;
+    }
+    if (r->ty == IrTy::I1) {
+      std::string w = ir_->emitValue("zext i1 " + r->name + " to i32");
+      call("@.fmt.d32", "i32", w);
+      return;
+    }
+  }
+  if (auto* i = std::get_if<long long>(&v->v)) {
+    call("@.fmt.d", "i64", std::to_string(*i));
+    return;
+  }
+  if (auto* d = std::get_if<double>(&v->v)) {
+    call("@.fmt.f", "double", fmtDouble(*d));
+    return;
+  }
+  if (auto* c = std::get_if<char>(&v->v)) {
+    call("@.fmt.c", "i32", std::to_string(static_cast<int>(*c)));
+    return;
+  }
+  failAt(line, col, "seed: os.output 不支持该类型的值");
 }
 
 } // namespace ham

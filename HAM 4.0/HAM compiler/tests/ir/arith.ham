@@ -1,0 +1,5 @@
+// IR golden：符号值参与算术运算
+{ os } = import("os")
+os = os.random
+n = os.value
+main = os.output(n + 1 - n)
