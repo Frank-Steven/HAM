@@ -1,0 +1,7 @@
+// 测试主体：boxed 字符串——os.input shim、ham_str_eq 判等、拼接、双 hstr 分支的 phi 合并
+
+{ os } = import("os")
+src = "{ os } = import(\"os\")\nname = os.input.value\nmain = os.output(if (name == \"HAM\") name + \"!\" else name + \"?\")\n"
+ir = compile(src, "main")
+ok = Array.length(ir) > 100
+main = os.writeFile("/tmp/ham_boot_emit_str.ll", ir)

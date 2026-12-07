@@ -29,7 +29,7 @@ for tail in tests/*.tail.ham; do
   if [ -f "tests/$name.runout" ]; then
     ll="/tmp/ham_boot_$name.ll"
     bindir=$(mktemp -d)
-    err=$(clang -Wno-override-module "$ll" -o "$bindir/a.out" 2>&1)
+    err=$(clang -Wno-override-module "$ll" runtime.c -o "$bindir/a.out" 2>&1)
     if [ $? -ne 0 ]; then
       echo "FAIL(产物 IR 链接失败): $name"
       echo "$err"
