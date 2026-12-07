@@ -2,7 +2,7 @@
 
 ## 测试纯函数
 
-类型检查能挡住很多错误。`World(Closed)` 不会被当成 `World(Open)`，`Vect(3, Int)` 不会被当成 `Vect(2, Int)`。但类型检查不知道 `length` 有没有多算一个，也不知道 `atm` 有没有扣错钱。测试就是拿具体的输入和期望输出，去检查这些逻辑。
+类型检查能挡住很多错误。`affine World(Closed)` 不会被当成 `affine World(Open)`，`Vect(3, Int)` 不会被当成 `Vect(2, Int)`。但类型检查不知道 `length` 有没有多算一个，也不知道 `atm` 有没有扣错钱。测试就是拿具体的输入和期望输出，去检查这些逻辑。
 
 除了在 REPL 里手动测试，我们还可以把测试写在程序里。
 
@@ -80,15 +80,15 @@ DoorState = choice { Closed, Open }
 
 PureWorld = (s: DoorState) => { log: List(String), state: s }
 
-pureInitial: PureWorld(Closed) = { log = Nil, state = Closed }
+pureInitial: affine PureWorld(Closed) = { log = Nil, state = Closed }
 
-pureOpen: PureWorld(Closed) -> PureWorld(Open)
+pureOpen: affine PureWorld(Closed) -> affine PureWorld(Open)
 pureOpen = (w) => { log = Cons("open", w.log), state = Open }
 
-pureClose: PureWorld(Open) -> PureWorld(Closed)
+pureClose: affine PureWorld(Open) -> affine PureWorld(Closed)
 pureClose = (w) => { log = Cons("close", w.log), state = Closed }
 
-pureRingBell: PureWorld(Closed) -> PureWorld(Closed)
+pureRingBell: affine PureWorld(Closed) -> affine PureWorld(Closed)
 pureRingBell = (w) => { log = Cons("ringBell", w.log), state = Closed }
 ```
 
@@ -103,23 +103,23 @@ check("open log",
 类型检查也会挡住错误操作：
 
 ```ham3
-pureClose(pureInitial) // 错误：pureClose 要 PureWorld(Open)，但 pureInitial 是 PureWorld(Closed)
+pureClose(pureInitial) // 错误：pureClose 要 affine PureWorld(Open)，但 pureInitial 是 affine PureWorld(Closed)
 ```
 
 单个操作可以像普通的纯函数一样测试。但 `doorProg` 直接调用了神谕操作，要想测试它就需要先将操作抽象为接口：
 
 ```ham3
 Door = interface (W: DoorState -> Type) => {
-  open: W(Closed) -> W(Open)
-  close: W(Open) -> W(Closed)
-  ringBell: W(Closed) -> W(Closed)
+  open: affine W(Closed) -> affine W(Open)
+  close: affine W(Open) -> affine W(Closed)
+  ringBell: affine W(Closed) -> affine W(Closed)
 }
 ```
 
 `W` 是一个类型构造器，`World` 和 `PureWorld` 都可以填进去。`doorProg` 改成对 `W` 泛型：
 
 ```ham3
-doorProg: <W: DoorState -> Type | Door(W)>(W(Closed)) -> W(Closed)
+doorProg: <W: DoorState -> Type | Door(W)>(affine W(Closed)) -> affine W(Closed)
 doorProg = <W: DoorState -> Type | Door(W)>(d) =>
   d |> ringBell |> open |> close
 ```
@@ -137,7 +137,7 @@ Door(PureWorld) = impl {
 现在可以直接在纯模型上跑整个程序：
 
 ```ham3
-doorResult: PureWorld(Closed) = doorProg<PureWorld>(pureInitial)
+doorResult: affine PureWorld(Closed) = doorProg<PureWorld>(pureInitial)
 
 check("door log",
   Cons("close", Cons("open", Cons("ringBell", Nil))),
@@ -163,7 +163,7 @@ os = import("os")
 OSState = choice { Ready, Done }
 World: (s: OSState) -> Type
 
-main: World(Ready) -> World(Done)
+main: affine World(Ready) -> affine World(Done)
 main = (w0) =>
   w0 |> os.print(report(failures)) |> os.exit
 

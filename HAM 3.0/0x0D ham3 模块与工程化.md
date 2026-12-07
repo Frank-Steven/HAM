@@ -200,13 +200,13 @@ export {
 
 清单中 `main` 指向入口文件，而 `entry` 决定调用入口文件的哪个函数。
 
-如果 `entry` 有值，则入口文件必须 `export` 一个组合，`entry` 值对应了组合中的某个字段名：
+如果 `entry` 有值，则入口文件必须 `export` 一个组合，`entry` 值对应了组合中的某个键名：
 
 ```ham3
 // src/main.ham3
 os = import("os")
 
-main: World(Ready) -> World(Done)
+main: affine World(Ready) -> affine World(Done)
 main = (w0) =>
   w0 |> os.print("Hello, ham3!") |> os.exit
 
@@ -224,11 +224,11 @@ export {
 
 如果 `entry` 省略，入口文件的 `export` 值本身就应是入口函数。把上面的 `export { main }` 换成 `export main`，再删掉 `project.ham3` 里的 `entry`，效果一样。
 
-入口函数的类型统一是 `World(Ready) -> World(Done)`。运行时把 `World(Ready)` 令牌交给它，执行返回的 `World(Done)` 链。
+入口函数的类型统一是 `affine World(Ready) -> affine World(Done)`。运行时把 `affine World(Ready)` 令牌交给它，执行返回的 `affine World(Done)` 链。
 
 `World` 是原语，按状态值索引；`os` 提供 `print`、`exit` 这些操作。`Ready` 和 `Done` 是入口使用的两个状态，可以由 `os` 或运行时提供，也可以在程序里定义；入口只看最终类型。
 
-`os.print` 对任意状态都成立：`print: String -> World(s) -> World(s)`。上一章的 `World(Running) -> World(Running)` 是它在 `Running` 状态下的特化。
+`os.print` 对任意状态都成立：`print: String -> affine World(s) -> affine World(s)`。上一章的 `affine World(Running) -> affine World(Running)` 是它在 `Running` 状态下的特化。
 
 上一章的 `atm` 是状态机，不是完整程序。把它接到入口上：
 
@@ -237,15 +237,15 @@ export {
 os = import("os")
 @{ atm } = import("atm")
 
-main: World(Ready) -> World(Done)
+main: affine World(Ready) -> affine World(Done)
 main = (w0) =>
   w0 |> atm |> os.exit
 
 export { main }
 ```
 
-`atm` 从 `World(Ready)` 回到 `World(Ready)`，`os.exit` 再把它送到 `World(Done)`。完整程序的状态类型要从 `Ready` 到 `Done`。
+`atm` 从 `affine World(Ready)` 回到 `affine World(Ready)`，`os.exit` 再把它送到 `affine World(Done)`。完整程序的状态类型要从 `Ready` 到 `Done`。
 
-`entry` 写的名字在入口文件的 `export` 组合里找不到，或者类型不是 `World(Ready) -> World(Done)`，都会在编译时报错。
+`entry` 写的名字在入口文件的 `export` 组合里找不到，或者类型不是 `affine World(Ready) -> affine World(Done)`，都会在编译时报错。
 
 `main` 省略时，`ham3 run` 必须显式给入口文件；`entry` 仍然按上面的规则生效。命令行显式给了文件时，以命令行为准，`main` 被覆盖，`entry` 仍然生效。

@@ -12,11 +12,41 @@
 World: (s: State) -> Type
 ```
 
-`World(s)` 表示当前状态为 `s` 的世界令牌类型。`s` 是一个状态值，不是状态类型；`World(Running)` 里的 `Running` 是 `ConsoleState` 的一个值。跟变体和组合不同，`World` 是一个抽象类型族，由运行时提供，属于神谕类型。
+`affine World(s)` 是仿射令牌类型，表示当前状态为 `s` 的外部世界令牌。`s` 是一个状态值，不是状态类型；`affine World(Running)` 里的 `Running` 是 `ConsoleState` 的一个值。跟变体和组合不同，`World` 是一个抽象类型族，由运行时提供，属于神谕类型。
 
 下面每个例子都会重新写一次 `World: (s: ...) -> Type`，只是为了说明这个例子的状态类型；实际程序里 `World` 是原语，只声明一次。
 
 令牌的操作构成了状态机。
+
+## 多重性
+
+有些值在运行时不能随便复制。世界令牌就是这样，复制一个令牌，等于把外部世界复制成两份。ham3 用多重性来限制一个值在运行时能用多少次。
+
+`World(s)` 的令牌是仿射的，需要用 `affine` 来限定：
+
+```ham3
+op: affine World(s) -> affine World(t)
+```
+
+`affine` 使值最多用一次，当然也可以不用，但一定不能复制。
+
+默认的类型没有限制，可以随意使用。
+
+`linear` 限定的值能且只能用一次，多了少了都不行。复制和丢弃也不被允许。
+
+`erase` 的值在类型里可以随便引用，但是在运行时不存在。`lengthVect` 的 `n: erase Nat` 就是 `erase`。
+
+`erase` 的值不能拿来模式匹配。它运行时不存在；要匹配，得看运行时是哪个构造子。只有值能从别的地方推出来，才能在 `erase` 参数上写模式。
+
+多重性也有松紧之分。没有限制的值可以当任何多重性用；`affine` 还可以传入需要 `linear` 和 `erase` 值的函数中；`linear` 和 `erase` 无法传入需要别的多重性限制的函数中。
+
+组合的键和 `choice` 负载也可以带多重性：
+
+```ham3
+{ line: String, next: affine World(s) }
+```
+
+含仿射或线性多重性键的组合不能整个复制。键也可以分别投影，纯字段不受限，有约束的键受各自多重性约束。
 
 ## IO 操作
 
@@ -26,28 +56,28 @@ World: (s: State) -> Type
 ConsoleState = choice { Running }
 
 World: (s: ConsoleState) -> Type
-initial: World(Running)
+initial: affine World(Running)
 ```
 
 对控制台令牌的操作，以最简单的读一行及打印一行为例：
 
 ```ham3
-readLine: World(Running) -> { line: String, next: World(Running) }
-print: String -> World(Running) -> World(Running)
+readLine: affine World(Running) -> { line: String, next: affine World(Running) }
+print: String -> affine World(Running) -> affine World(Running)
 ```
 
-`readLine` 消费令牌，返回读到的行和下一个令牌。`print` 消费令牌，打印字符串，返回下一个令牌。它们不改变状态，所以前后都是 `World(Running)`。
+`readLine` 消费令牌，返回读到的行和下一个令牌。`print` 消费令牌，打印字符串，返回下一个令牌。它们不改变状态，所以前后都是 `affine World(Running)`。
 
 `print`、`readLine` 来自 `os` 模块；例子里省略了 `os.`，完整程序里写 `os.print`、`os.readLine`。
 
-`os.print` 对任意状态都成立：`print: String -> World(s) -> World(s)`。控制台例子里 `s = Running`，所以写成 `World(Running) -> World(Running)`。
+`os.print` 对任意状态都成立：`print: String -> affine World(s) -> affine World(s)`。控制台例子里 `s = Running`，所以写成 `affine World(Running) -> affine World(Running)`。
 
 可以用 `let @{ ... } = ... in` 来解构 `readLine` 返回的组合，获取下一个令牌。
 
 由此，我们终于可以写出一个 Hello World 了：
 
 ```ham3
-hello: World(Running) -> World(Running)
+hello: affine World(Running) -> affine World(Running)
 hello = (w) =>
   w |> print("Hello World")
 ```
@@ -55,7 +85,7 @@ hello = (w) =>
 试试读操作：
 
 ```ham3
-readHello: World(Running) -> World(Running)
+readHello: affine World(Running) -> affine World(Running)
 readHello = (w) =>
   let @{ line, w @ next } = readLine(w) in
   w |> print("Hello " + line)
@@ -71,14 +101,14 @@ DoorState = choice { Closed, Open }
 World: (s: DoorState) -> Type
 ```
 
-`World(Closed)` 是门关着的时候的令牌，`World(Open)` 是门开着的时候的令牌。它们的类型不同。
+`affine World(Closed)` 是门关着的时候的令牌，`affine World(Open)` 是门开着的时候的令牌。它们的类型不同。
 
 门的状态变化可以用操作来表示：
 
 ```ham3
-open: World(Closed) -> World(Open)
-close: World(Open) -> World(Closed)
-ringBell: World(Closed) -> World(Closed)
+open: affine World(Closed) -> affine World(Open)
+close: affine World(Open) -> affine World(Closed)
+ringBell: affine World(Closed) -> affine World(Closed)
 ```
 
 其中，`open` 和 `ringBell` 只作用于关着的门，`close` 只作用于开着的门。类型签名明确规定了每个操作适用的状态。
@@ -86,23 +116,23 @@ ringBell: World(Closed) -> World(Closed)
 程序从运行时拿到初始令牌：
 
 ```ham3
-initial: World(Closed)
+initial: affine World(Closed)
 ```
 
 可以用 `|>` 将初始令牌传递给一系列操作，形成状态机的执行流程：
 
 ```ham3
-doorProg: World(Closed) -> World(Closed)
+doorProg: affine World(Closed) -> affine World(Closed)
 doorProg = d => d |> ringBell |> open |> close
 ```
 
 一个状态可能会转移到多种状态，比如 `tryOpen` 操作可能成功，也可能卡住：
 
 ```ham3
-tryOpen: World(Closed) ->
-         choice { Opened(World(Open)), Jammed(World(Closed)) }
+tryOpen: affine World(Closed) ->
+         choice { Opened(affine World(Open)), Jammed(affine World(Closed)) }
 
-tryOpenProg: World(Closed) -> World(Closed)
+tryOpenProg: affine World(Closed) -> affine World(Closed)
 tryOpenProg = (d0) =>
   d0 |> tryOpen |> (
     (@Opened(d1)) => d1 |> close
@@ -127,18 +157,18 @@ PIN = newtype String
 它的操作有：
 
 ```ham3
-insertCard: World(Ready) -> World(CardInserted)
+insertCard: affine World(Ready) -> affine World(CardInserted)
 
-getPIN: World(CardInserted) ->
-        { pin: PIN, next: World(CardInserted) }
+getPIN: affine World(CardInserted) ->
+        { pin: PIN, next: affine World(CardInserted) }
 
-checkPIN: PIN -> World(CardInserted) ->
-          choice { Correct(World(Session)), Incorrect(World(CardInserted)) }
+checkPIN: PIN -> affine World(CardInserted) ->
+          choice { Correct(affine World(Session)), Incorrect(affine World(CardInserted)) }
 
-getAmount: World(Session) ->
-           { amount: Nat, next: World(Session) }
+getAmount: affine World(Session) ->
+           { amount: Nat, next: affine World(Session) }
 
-dispense: Nat -> World(Session) -> World(Session)
+dispense: Nat -> affine World(Session) -> affine World(Session)
 ```
 
 `ejectCard` 要把有卡的状态送回 `Ready`。用 `HasCard(s)` 只允许有卡的状态：
@@ -149,7 +179,7 @@ HasCard = @Ready => Void
        <| @CardInserted => Unit
        <| @Session => Unit
 
-ejectCard: (s: ATMState, HasCard(s)) -> World(s) -> World(Ready)
+ejectCard: (s: ATMState, HasCard(s)) -> affine World(s) -> affine World(Ready)
 ```
 
 其中 `@Ready` 对应的类型是 `Void`，表示没有卡的状态不允许调用 `ejectCard`；`@CardInserted` 和 `@Session` 对应的类型是 `Unit`，表示有卡的状态允许调用 `ejectCard`，但没有额外信息。
@@ -157,7 +187,7 @@ ejectCard: (s: ATMState, HasCard(s)) -> World(s) -> World(Ready)
 `atm` 从 `Ready` 开始，最后回到 `Ready`：
 
 ```ham3
-atm: World(Ready) -> World(Ready)
+atm: affine World(Ready) -> affine World(Ready)
 atm = (d0) =>
   let { d1 = insertCard(d0) } in
   let @{ pin, d2 @ next } = getPIN(d1) in
@@ -169,14 +199,14 @@ atm = (d0) =>
   )
 ```
 
-可以发现，如果操作是多参函数，ham3 通常会将 `World(s)` 单独柯里化出来。
+可以发现，如果操作是多参函数，ham3 通常会将 `affine World(s)` 单独柯里化出来。
 
 ## 仿射规则
 
-`World(s)` 是仿射的，这意味着每个令牌在程序中最多使用一次，不能复制或重复使用同一个 `World(s)` 令牌，只能将其传递给操作、丢弃令牌或绑定到新的名称。违反仿射规则会导致类型错误：
+`affine World(s)` 是仿射的，这意味着每个令牌在程序中最多使用一次，不能复制或重复使用同一个 `affine World(s)` 令牌，只能将其传递给操作、丢弃令牌或绑定到新的名称。违反仿射规则会导致类型错误：
 
 ```ham3
-bad: World(Closed) -> World(Closed)
+bad: affine World(Closed) -> affine World(Closed)
 bad = (d0) =>
   let { d1 = ringBell(d0) } in
   d0 |> open // 错误，重复使用令牌。d0 已经被用在 ringBell 中。
@@ -191,9 +221,9 @@ bad = (d0) =>
 ```ham3
 PureWorld = (s: DoorState) => { log: List(String), state: s }
 
-pureInitial: PureWorld(Closed) = { log = Nil, state = Closed }
+pureInitial: affine PureWorld(Closed) = { log = Nil, state = Closed }
 
-pureOpen: PureWorld(Closed) -> PureWorld(Open)
+pureOpen: affine PureWorld(Closed) -> affine PureWorld(Open)
 pureOpen = (w) => { log = Cons("open", w.log), state = Open }
 ```
 
