@@ -1,0 +1,5 @@
+// 测试主体（拼在 parser.ham 之后）：对一段 seed 源码做 词法+语法 分析，打印 S 表达式 AST
+
+{ os } = import("os")
+sample = "fact <- (n: Int) -> Int => if (n <= 1) 1 else n * fact(n - 1)\npt = { x = 1, y = 2 } <| { z = 3 }\nmain = os.output(fact(5) + pt.x $ (1))\n"
+main = os.output(showAst(parse(tokenize(sample))))

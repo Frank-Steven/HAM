@@ -1,0 +1,6 @@
+// 测试主体：覆盖数组/下标/let/where/反引号糖/解构参数/范畴字面量/一元/管道/判定
+
+{ os } = import("os")
+src1 = "arr = [1, 2, 3] + [4]\nfst = arr[0]\nadd = ({ a, b }) => a + b\nlt = let { q = 5 } in q * 2\nwhr = x + y where { x = 1, y = 2 }\nsug = `_ * 2`\nneg = -{ a = 1 }\npipe = 1 |> add |> sug\n"
+src2 = "Point = { x: Int, y: Int }\nColor = { 1, 2, 3 }\nchk = 1 is (Int | Float)\nasv = 5 as Int\nemp = {}\nst = ()\n"
+main = os.output(showAst(parse(tokenize(src1))) + "\n" + showAst(parse(tokenize(src2))))

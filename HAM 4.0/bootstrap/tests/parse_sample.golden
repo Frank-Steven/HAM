@@ -1,0 +1,68 @@
+fact = (lambda (n: Int) -> Int => (if (n <= 1) 1 (n * (fact (n - 1)))))
+pt = ({ x = 1, y = 2 } <| { z = 3 })
+main = ((os.output) ((fact 5) + ((pt.x) 1)))isDigit = <function>
+isAlpha = <function>
+isAlnum = <function>
+isHSpace = <function>
+member = <function>
+substr = <function>
+scanIdent = <function>
+scanNumber = <function>
+scanInt = <function>
+escapeOf = <function>
+scanString = <function>
+scanChar = <function>
+skipComment = <function>
+ops4 = ["...."]
+ops3 = ["<=>", "..."]
+ops2 = ["<-", "<|", "|>", "<~", "->", "=>", "<=", ">=", "==", "!=", "&&", "||"]
+ops1 = ["+", "-", "*", "/", "%", "<", ">", "=", ".", ",", "(", ")", "{", "}", "[", "]", "$", "`", "!", "~", "|", "&", ":", "#"]
+matchOp = <function>
+tok = <function>
+lex = <function>
+tokenize = <function>
+kws = ["if", "else", "let", "in", "where", "is", "isnt", "as", "subseteq", "subset"]
+peekTok = <function>
+binOpText = <function>
+prec = <function>
+isRightAssocOp = <function>
+binLoop = <function>
+parseBinary = <function>
+parseUnary = <function>
+parsePostfixEntry = <function>
+parsePostfix = <function>
+parseArgList = <function>
+argsLoop = <function>
+scanKeys = <function>
+paramOne = <function>
+tryParams = <function>
+paramFinish = <function>
+tryLambda = <function>
+parseIf = <function>
+parseLet = <function>
+parseBrace = <function>
+braceElems = <function>
+braceNext = <function>
+parseArrayLit = <function>
+arrayElems = <function>
+parsePrimaryRaw = <function>
+parseDecl = <function>
+parseProgram = <function>
+parse = <function>
+joinNodes = <function>
+joinNames = <function>
+showParam = <function>
+showParams = <function>
+showBind = <function>
+showBinds = <function>
+showField = <function>
+showFields = <function>
+showDecl = <function>
+showDecls = <function>
+showAst = <function>
+os = { output = <native>, input = <native>, inputInt = <native>, random = <native>, readFile = <native>, writeFile = <native>, value = {} }
+sample = "fact <- (n: Int) -> Int => if (n <= 1) 1 else n * fact(n - 1)
+pt = { x = 1, y = 2 } <| { z = 3 }
+main = os.output(fact(5) + pt.x $ (1))
+"
+main = { output = <native>, input = <native>, inputInt = <native>, random = <native>, readFile = <native>, writeFile = <native>, value = {} }

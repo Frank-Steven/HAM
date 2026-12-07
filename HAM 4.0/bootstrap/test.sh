@@ -10,7 +10,7 @@ for tail in tests/*.tail.ham; do
   name=$(basename "$tail" .tail.ham)
   golden="tests/$name.golden"
   tmp=$(mktemp /tmp/ham_bootstrap_XXXXXX.ham)
-  cat lexer.ham "$tail" > "$tmp"
+  cat *.ham "$tail" > "$tmp"
   out=$("$HAMC" "$tmp" --eval 2>&1)
   code=$?
   rm -f "$tmp"
