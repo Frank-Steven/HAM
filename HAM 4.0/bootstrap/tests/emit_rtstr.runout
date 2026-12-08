@@ -7,4 +7,16 @@ map=3
 hof=60
 filt=2
 dyn=6
+dat=42
+dcmp=y
+dlen=3
+dat2=2
+dproj=9
+dovl=3
+dmod=9
+dcode=97
+dquo=4
+ddiv=y
+df=y
+dseq=y
 c:A
