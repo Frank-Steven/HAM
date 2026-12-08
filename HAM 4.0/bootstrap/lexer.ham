@@ -20,8 +20,8 @@ isHSpace = c => (c == ' ') || (c == '\t') || (c == '\r')
 
 member = (x, arr) => Array.fold(arr, false, (found, e) => found || (e == x))
 
-// 取子串：从 i 起至多 n 个字符（越界截断）
-substr <- (src, i, n) =>
+// 取子串：从 i 起至多 n 个字符（越界截断）；递归结果参与拼接，须 -> String 标注
+substr <- (src, i, n) -> String =>
   if ((n <= 0) || (i >= Array.length(src))) ""
   else src[i] + substr(src, i + 1, n - 1)
 
@@ -64,8 +64,8 @@ scanChar = (src, i) =>
   if (src[i] == '\\') { text = "" + escapeOf(src[i + 1]), i = i + 3 }
   else { text = "" + src[i], i = i + 2 }
 
-// 行注释：跳到换行符（不含），由主循环发出 newline token
-skipComment <- (src, i) =>
+// 行注释：跳到换行符（不含），由主循环发出 newline token；返回 Int 位置，须标注
+skipComment <- (src, i) -> Int =>
   if ((i >= Array.length(src)) || (src[i] == '\n')) i
   else skipComment(src, i + 1)
 

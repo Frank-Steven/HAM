@@ -23,8 +23,8 @@ kws = ["if", "else", "let", "in", "where", "is", "isnt", "as", "subseteq", "subs
 
 peekTok = (toks, i) => toks[i]
 
-// 换行跳过（对齐 C++ seed skipNewlines）：操作数与分隔符前瞻前调用；越界安全
-skipNls <- (toks, i) =>
+// 换行跳过（对齐 C++ seed skipNewlines）：操作数与分隔符前瞻前调用；越界安全；返回 Int 位置
+skipNls <- (toks, i) -> Int =>
   if (i >= Array.length(toks)) i
   else if (peekTok(toks, i).kind == "newline") skipNls(toks, i + 1)
   else i

@@ -44,14 +44,14 @@ hcombV = (ptr, keys, tys) => { tag = "hcomb", ptr = ptr, keys = keys, tys = tys 
 
 // out = 指令行块数组 + outP 待并入行缓冲（分块累积，避免 O(L²) 字符串拷贝与存留）
 // funcs = 已完成的函数文本数组
-st0 = { out = [], outP = [], counter = 0, numGlobals = 0, globals = "",
+st0 = { out = [], outP = [], counter = 0, numGlobals = 0, globalsA = [], globalsP = [],
         types = "", hasRuntime = false,
         decls = "", hasPrintf = false, hasScanfDecl = false,
         hasScanf = false, hasScanfInt = false, hasRand = false,
         funcs = [], fnCounter = 0, cloCounter = 0, envCounter = 0,
-        envs = [[{ id = 0, items = [], parent = 0 - 1 }]],
+        envs = [[{ id = 0, items = [], parent = -1 }]],
         compiled = [], lazy = [], curLabel = "entry", icallDepth = 0,
-        icallAncestors = [] }
+        icallAncestors = [], preDesc = [] }
 
 // 小数组直接拼接（仅用于 ≤64 行的待并入缓冲）
 joinFlat = arr => Array.fold(arr, "", (a, s) => a + s)
@@ -60,6 +60,12 @@ joinFlat = arr => Array.fold(arr, "", (a, s) => a + s)
 pushLine = (arr, pen, s) =>
   if (Array.length(pen) >= 64) { arr = arr + [joinFlat(pen)], pen = [s] }
   else { arr = arr, pen = pen + [s] }
+
+// 全局常量区分块累积（与 out/outP 同构：避免 st.globals 单串追加的 O(N²) 拷贝，
+// 自编译 1.6 万全局常量时无 GC 的旧版本存留是主要内存来源）
+pushGlobal = (st, s) =>
+  let { p = pushLine(st.globalsA, st.globalsP, s) } in
+  st <| { globalsA = p.arr, globalsP = p.pen }
 
 // 平衡合并：相邻两两拼接，总拷贝 O(L log n)
 mergePairs = (arr, i, acc) =>
@@ -102,30 +108,27 @@ ensureScanfDecl = st =>
 
 needPrintf = st =>
   if (st.hasPrintf) st
-  else (st <| { hasPrintf = true,
-                decls = st.decls + "declare i32 @printf(ptr, ...)\n",
-                globals = st.globals +
-                  "@.fmt.s = private unnamed_addr constant [3 x i8] c\"%s\\00\"\n" +
+  else pushGlobal(st <| { hasPrintf = true,
+                decls = st.decls + "declare i32 @printf(ptr, ...)\n" },
+                "@.fmt.s = private unnamed_addr constant [3 x i8] c\"%s\\00\"\n" +
                   "@.fmt.d = private unnamed_addr constant [5 x i8] c\"%lld\\00\"\n" +
                   "@.fmt.f = private unnamed_addr constant [3 x i8] c\"%f\\00\"\n" +
                   "@.fmt.c = private unnamed_addr constant [3 x i8] c\"%c\\00\"\n" +
-                  "@.fmt.d32 = private unnamed_addr constant [3 x i8] c\"%d\\00\"\n" })
+                  "@.fmt.d32 = private unnamed_addr constant [3 x i8] c\"%d\\00\"\n")
 
 needScanf = st =>
   ensureScanfDecl(
     if (st.hasScanf) st
-    else (st <| { hasScanf = true,
-                  globals = st.globals +
+    else pushGlobal(st <| { hasScanf = true },
                     "@.scanf.fmt = private unnamed_addr constant [9 x i8] c\"%255[^\\0A]\\00\"\n" +
-                    "@inbuf = global [256 x i8] zeroinitializer\n" }))
+                    "@inbuf = global [256 x i8] zeroinitializer\n"))
 
 needScanfInt = st =>
   ensureScanfDecl(
     if (st.hasScanfInt) st
-    else (st <| { hasScanfInt = true,
-                  globals = st.globals +
+    else pushGlobal(st <| { hasScanfInt = true },
                     "@.scanf.fmt.d = private unnamed_addr constant [5 x i8] c\"%lld\\00\"\n" +
-                    "@inbuf.d = global i64 0\n" }))
+                    "@inbuf.d = global i64 0\n"))
 
 needRand = st =>
   if (st.hasRand) st
@@ -139,7 +142,7 @@ needRuntime = st =>
                   "%HamValue = type { i32, i64 }\n" +
                   "%HamString = type { i64, ptr }\n" +
                   "%HamArray = type { i64, ptr }\n" +
-                  "%HamComb = type { i64, ptr }\n",
+                  "%HamComb = type { i64, ptr, ptr }\n",
                 decls = st.decls +
                   "declare ptr @ham_str_concat(ptr, ptr)\n" +
                   "declare i32 @ham_str_eq(ptr, ptr)\n" +
@@ -149,7 +152,9 @@ needRuntime = st =>
                   "declare ptr @ham_char_to_str(i64)\n" +
                   "declare ptr @ham_array_new(i64)\n" +
                   "declare ptr @ham_array_concat(ptr, ptr)\n" +
+                  "declare ptr @ham_array_modify(ptr, i64, %HamValue)\n" +
                   "declare ptr @ham_comb_new(i64)\n" +
+                  "declare ptr @ham_comb_newk(i64, ptr)\n" +
                   "declare ptr @ham_closure_new(ptr, ptr)\n" +
                   "declare ptr @ham_array_map(ptr, ptr)\n" +
                   "declare ptr @ham_array_filter(ptr, ptr)\n" +
@@ -160,7 +165,21 @@ needRuntime = st =>
                   "declare %HamValue @ham_os_read_file(ptr)\n" +
                   "declare %HamValue @ham_os_write_file(ptr, ptr)\n" +
                   "declare void @ham_os_output(%HamValue)\n" +
-                  "declare void @ham_trap(ptr)\n" })
+                  "declare void @ham_trap(ptr)\n" +
+                  // 动态分派回退（编译期类型未知的装箱值操作）
+                  "declare ptr @ham_str_of(%HamValue)\n" +
+                  "declare %HamValue @ham_comb_proj(%HamValue, ptr)\n" +
+                  "declare %HamValue @ham_at(%HamValue, %HamValue)\n" +
+                  "declare %HamValue @ham_len(%HamValue)\n" +
+                  "declare %HamValue @ham_arith(i32, %HamValue, %HamValue)\n" +
+                  "declare %HamValue @ham_cmp(i32, %HamValue, %HamValue)\n" +
+                  "declare %HamValue @ham_code(%HamValue)\n" +
+                  "declare ptr @ham_dyn_map(%HamValue, ptr)\n" +
+                  "declare ptr @ham_dyn_filter(%HamValue, ptr)\n" +
+                  "declare %HamValue @ham_dyn_fold(%HamValue, %HamValue, ptr)\n" +
+                  "declare %HamValue @ham_comb_override(%HamValue, %HamValue)\n" +
+                  "declare %HamValue @ham_arr_at(ptr, i64)\n" +
+                  "declare %HamValue @ham_dyn_modify(%HamValue, %HamValue, %HamValue)\n" })
 
 escChar = c =>
   if (c == '"') "\\22"
@@ -175,22 +194,77 @@ escapeIr <- (s, i, acc) =>
 
 addGlobalString = (st, s) =>
   { name = "@.str." + str(st.numGlobals),
-    st = st <| { numGlobals = st.numGlobals + 1,
-                 globals = st.globals + "@.str." + str(st.numGlobals) +
+    st = pushGlobal(st <| { numGlobals = st.numGlobals + 1 },
+                 "@.str." + str(st.numGlobals) +
                    " = private unnamed_addr constant [" + str(Array.length(s) + 1) +
-                   " x i8] c\"" + escapeIr(s, 0, "") + "\\00\"\n" } }
+                   " x i8] c\"" + escapeIr(s, 0, "") + "\\00\"\n") }
 
 // 编译期字符串物化为全局 HamString 对象（调用前须 needRuntime）
 addGlobalHString = (st, s) =>
   let { g = addGlobalString(st, s) } in
   let { n = str(g.st.numGlobals) } in
   { name = "@.hstr." + n,
-    st = g.st <| { numGlobals = g.st.numGlobals + 1,
-                   globals = g.st.globals + "@.hstr." + n +
+    st = pushGlobal(g.st <| { numGlobals = g.st.numGlobals + 1 },
+                   "@.hstr." + n +
                      " = private unnamed_addr constant %HamString { i64 " +
-                     str(Array.length(s)) + ", ptr " + g.name + " }\n" } }
+                     str(Array.length(s)) + ", ptr " + g.name + " }\n") }
 
-// 字符串值 → HamString* 操作数文本（charc 经 ham_char_to_str）
+// 编译期常量值的 %HamValue 静态初始化文本（供全局常量数组槽位使用）
+constHvInit = (st, v) =>
+  if (v.tag == "opnd")
+    (if ((v.ty == "i64") && isLitNum(v.text, 0))
+       { st = st, text = "%HamValue { i32 1, i64 " + v.text + " }", ok = true }
+     else if ((v.ty == "i1") && ((v.text == "0") || (v.text == "1")))
+       { st = st, text = "%HamValue { i32 4, i64 " + v.text + " }", ok = true }
+     else if (v.ty == "double")
+       { st = st, text = "%HamValue { i32 2, i64 bitcast (double " + v.text + " to i64) }", ok = true }
+     else { st = st, text = "", ok = false })
+  else if (v.tag == "charc")
+    { st = st, text = "%HamValue { i32 3, i64 " + str(code(v.c)) + " }", ok = true }
+  else if (v.tag == "strc")
+    let { g = addGlobalHString(needRuntime(st), v.v) } in
+    { st = g.st, text = "%HamValue { i32 5, i64 ptrtoint (ptr " + g.name + " to i64) }", ok = true }
+  else if (v.tag == "empty")
+    { st = st, text = "%HamValue { i32 0, i64 0 }", ok = true }
+  // 已全局化的容器值（@.hstr/@.harr/@.hcomb）直接引用
+  else if ((v.tag == "hstr") && (v.ptr[0] == '@'))
+    { st = st, text = "%HamValue { i32 5, i64 ptrtoint (ptr " + v.ptr + " to i64) }", ok = true }
+  else if ((v.tag == "harr") && (v.ptr[0] == '@'))
+    { st = st, text = "%HamValue { i32 6, i64 ptrtoint (ptr " + v.ptr + " to i64) }", ok = true }
+  else if ((v.tag == "hcomb") && (v.ptr[0] == '@'))
+    { st = st, text = "%HamValue { i32 7, i64 ptrtoint (ptr " + v.ptr + " to i64) }", ok = true }
+  // 全常量组合递归物化为全局 HamComb
+  else if (v.tag == "comb")
+    let { r = constCombInit(st, v.items, 0, []) } in
+    (if (r.ok)
+       let { g = addGlobalHComb(r.st, Array.map(v.items, it => it.key), r.inits) } in
+       { st = g.st, text = "%HamValue { i32 7, i64 ptrtoint (ptr " + g.name + " to i64) }", ok = true }
+     else { st = r.st, text = "", ok = false })
+  else { st = st, text = "", ok = false }
+
+constCombInit <- (st, items, i, acc) =>
+  if (i >= Array.length(items)) { st = st, inits = acc, ok = true }
+  else
+    let { ci = constHvInit(st, items[i].value) } in
+    if (ci.ok) constCombInit(ci.st, items, i + 1, acc + [ci.text])
+    else { st = ci.st, inits = acc, ok = false }
+
+// 全常量数组物化为全局 HamArray：ops 表这类字面量数组的 SSA 引用只在 main
+// 上下文合法，全局化后跨函数捕获/引用才是合法 IR
+addGlobalHArray = (st, vals, inits) =>
+  let { st0 = needRuntime(st) } in
+  let { n = str(st0.numGlobals) } in
+  let { slotG = "@.harr.slots." + n } in
+  let { body = Array.fold(inits, "", (acc, t) =>
+        if (acc == "") t else acc + ", " + t) } in
+  { name = "@.harr." + n,
+    st = pushGlobal(st0 <| { numGlobals = st0.numGlobals + 1 },
+                   slotG + " = private unnamed_addr constant [" + str(Array.length(vals)) +
+                     " x %HamValue] [ " + body + " ]\n" +
+                   "@.harr." + n + " = private unnamed_addr constant %HamArray { i64 " +
+                     str(Array.length(vals)) + ", ptr " + slotG + " }\n") }
+
+// 字符串值 → HamString* 操作数文本（charc 与运行时 i8 字符经 ham_char_to_str）
 strToHPtr = (st, v) =>
   if (v.tag == "hstr") { st = st, text = v.ptr }
   else if (v.tag == "strc")
@@ -199,6 +273,23 @@ strToHPtr = (st, v) =>
   else if (v.tag == "charc")
     let { st1 = needRuntime(st) } in
     let { r = stEmitVal(st1, "call ptr @ham_char_to_str(i64 " + str(code(v.c)) + ")") } in
+    { st = r.st, text = r.name }
+  else if ((v.tag == "opnd") && (v.ty == "i8"))
+    let { st1 = needRuntime(st) } in
+    let { z = stEmitVal(st1, "zext i8 " + v.text + " to i64") } in
+    let { r = stEmitVal(z.st, "call ptr @ham_char_to_str(i64 " + z.name + ")") } in
+    { st = r.st, text = r.name }
+  else if ((v.tag == "opnd") && (v.ty == "i64"))
+    let { st1 = needRuntime(st) } in
+    let { r = stEmitVal(st1, "call ptr @ham_int_to_str(i64 " + v.text + ")") } in
+    { st = r.st, text = r.name }
+  else if ((v.tag == "opnd") && (v.ty == "double"))
+    let { st1 = needRuntime(st) } in
+    let { r = stEmitVal(st1, "call ptr @ham_double_to_str(double " + v.text + ")") } in
+    { st = r.st, text = r.name }
+  else if (v.tag == "hval")
+    let { st1 = needRuntime(st) } in
+    let { r = stEmitVal(st1, "call ptr @ham_str_of(%HamValue " + v.text + ")") } in
     { st = r.st, text = r.name }
   else { st = stEmit(st, "; ERROR: 无法转换为字符串指针（" + v.tag + "）"), text = "null" }
 
@@ -362,6 +453,21 @@ envNew = (st, parentId) =>
 
 // ---- 组合值（关联表）----
 
+// 全常量组合物化为全局 HamComb（带运行时键表）：
+// 编译期组合被捕获时可安全嵌入任意函数上下文（@ 全局引用无 SSA 语境问题）
+addGlobalHComb = (st, keys, inits) =>
+  let { st0 = needRuntime(st) } in
+  let { kg = addKeysGlobal(st0, keys) } in
+  let { n = str(kg.st.numGlobals) } in
+  let { slotG = "@.hcomb.slots." + n } in
+  let { body = Array.fold(inits, "", (acc, t) => if (acc == "") t else acc + ", " + t) } in
+  { name = "@.hcomb." + n,
+    st = pushGlobal(kg.st <| { numGlobals = kg.st.numGlobals + 1 },
+                   slotG + " = private unnamed_addr constant [" + str(Array.length(keys)) +
+                     " x %HamValue] [ " + body + " ]\n" +
+                   "@.hcomb." + n + " = private unnamed_addr constant %HamComb { i64 " +
+                     str(Array.length(keys)) + ", ptr " + slotG + ", ptr " + kg.name + " }\n") }
+
 combFind <- (items, key, i) =>
   if (i < 0) {}
   else if (items[i].key == key) items[i].value
@@ -373,11 +479,32 @@ combSet = (items, key, value) =>
     items + [{ key = key, value = value }]
   else Array.map(items, it => if (it.key == key) { key = key, value = value } else it)
 
+// 键名字符串表物化为全局 [K x ptr]（每个键一个 @.hstr 常量），供运行时投影查表
+addKeysGlobalAcc <- (st, keys, i, acc) =>
+  if (i >= Array.length(keys)) { st = st, names = acc }
+  else
+    let { g = addGlobalHString(st, keys[i]) } in
+    addKeysGlobalAcc(g.st, keys, i + 1, acc + [g.name])
+
+addKeysGlobal = (st, keys) =>
+  let { a = addKeysGlobalAcc(st, keys, 0, []) } in
+  let { n = str(a.st.numGlobals) } in
+  let { body = Array.fold(a.names, "", (acc, t) =>
+        if (acc == "") "ptr " + t else acc + ", ptr " + t) } in
+  { name = "@.keys." + n,
+    st = pushGlobal(a.st <| { numGlobals = a.st.numGlobals + 1 },
+                   "@.keys." + n +
+                     " = private unnamed_addr constant [" + str(Array.length(keys)) +
+                     " x ptr] [ " + body + " ]\n") }
+
 // 编译期组合物化为运行时 HamComb（跨函数边界/数组元素时使用）：
-// 键在编译期拆散为槽位索引，槽位类型逐键记录供投影拆箱
+// 键在编译期拆散为槽位索引，槽位类型逐键记录供投影拆箱；
+// 同时携带运行时键表（@.keys.N），供动态投影回退查表
 materializeComb = (st, c) =>
   let { st1 = needRuntime(st) } in
-  let { n = stEmitVal(st1, "call ptr @ham_comb_new(i64 " + str(Array.length(c.items)) + ")") } in
+  let { kg = addKeysGlobal(st1, Array.map(c.items, it => it.key)) } in
+  let { n = stEmitVal(kg.st, "call ptr @ham_comb_newk(i64 " + str(Array.length(c.items)) +
+                      ", ptr " + kg.name + ")") } in
   let { sp = stEmitVal(n.st, "getelementptr %HamComb, ptr " + n.name + ", i32 0, i32 1") } in
   let { sl = stEmitVal(sp.st, "load ptr, ptr " + sp.name) } in
   let { vals = Array.map(c.items, it => it.value) } in
@@ -387,7 +514,7 @@ materializeComb = (st, c) =>
                Array.map(c.items, it => it.key),
                Array.map(c.items, it => vElemTy(it.value))) }
 
-combKeyIdx <- (keys, key, i) =>
+combKeyIdx <- (keys, key, i) -> Int =>
   if (i >= Array.length(keys)) 0 - 1
   else if (keys[i] == key) i
   else combKeyIdx(keys, key, i + 1)
@@ -436,7 +563,9 @@ emitCombOverride = (st, lhs, rhs) =>
   let { b = ensureHcomb(a.st, rhs) } in
   let { plan = overridePlan(a.v.keys, a.v.tys, b.v.keys, b.v.tys, 0, []) } in
   let { st1 = needRuntime(b.st) } in
-  let { n = stEmitVal(st1, "call ptr @ham_comb_new(i64 " + str(Array.length(plan)) + ")") } in
+  let { kg = addKeysGlobal(st1, Array.map(plan, p => p.key)) } in
+  let { n = stEmitVal(kg.st, "call ptr @ham_comb_newk(i64 " + str(Array.length(plan)) +
+                      ", ptr " + kg.name + ")") } in
   let { asp = stEmitVal(n.st, "getelementptr %HamComb, ptr " + a.v.ptr + ", i32 0, i32 1") } in
   let { asl = stEmitVal(asp.st, "load ptr, ptr " + asp.name) } in
   let { bsp = stEmitVal(asl.st, "getelementptr %HamComb, ptr " + b.v.ptr + ", i32 0, i32 1") } in
@@ -462,6 +591,7 @@ vToOpnd = (st, v) =>
   else if (v.tag == "hstr") { st = st, text = v.ptr, ty = "ptr" }
   else if (v.tag == "harr") { st = st, text = v.ptr, ty = "ptr" }
   else if (v.tag == "hcomb") { st = st, text = v.ptr, ty = "ptr" }
+  else if (v.tag == "hval") { st = st, text = v.text, ty = "%HamValue" }
   else if (v.tag == "comb")
     let { m = materializeComb(st, v) } in { st = m.st, text = m.v.ptr, ty = "ptr" }
   else { st = stEmit(st, "; ERROR: 该值无法作为操作数（" + v.tag + "）"), text = "0", ty = "i64" }
@@ -482,11 +612,20 @@ promote = (st, o, ty) =>
 
 isStrLit = v => (v.tag == "strc") || (v.tag == "charc")
 
+// 字符串路由判别：编译期字符串/字符常量、运行时 HamString、运行时 i8 字符
+isStrLikeV = v => member(v.tag, ["strc", "charc", "hstr"]) ||
+                  ((v.tag == "opnd") && (v.ty == "i8"))
+
 litText = v => if (v.tag == "strc") v.v else "" + v.c
 
-// 字符串拼接：两侧皆编译期常量直接合并，否则 ham_str_concat
+// 字符串拼接：两侧皆编译期常量直接合并；
+// 一侧装箱未知走 ham_arith 动态分派（tag5/3 拼接，{} 等定义域外得 {}——
+// 不能走 ham_str_of：{} 哨兵会 trap）；静态组合/{} 参与拼接按 eval 语义得 {}
 emitStrConcat = (st, l, r) =>
   if (isStrLit(l) && isStrLit(r)) { st = st, v = strcV(litText(l) + litText(r)) }
+  else if ((l.tag == "hval") || (r.tag == "hval")) emitDynArith(st, "+", l, r)
+  else if (member(l.tag, ["comb", "hcomb", "empty"]) || member(r.tag, ["comb", "hcomb", "empty"]))
+    { st = st, v = emptyV }
   else
     let { lh = strToHPtr(st, l) } in
     let { rh = strToHPtr(lh.st, r) } in
@@ -528,39 +667,49 @@ arrLenOpnd = (st, arr) =>
     let { lp = stEmitVal(st, "getelementptr %HamArray, ptr " + arr.ptr + ", i32 0, i32 0") } in
     let { l = stEmitVal(lp.st, "load i64, ptr " + lp.name) } in { st = l.st, text = l.name }
 
-// 数组下标：边界检查 + 槽位 load + 按统一元素类型拆箱（未知类型保持 hval）
+// 数组下标：ham_arr_at 内含边界检查，越界返回 {}（eval 全函数语义；
+// parser 的 tokAt 依赖 OOB→{} 哨兵终止）；下标类型未知走统一动态 ham_at。
+// 结果一律保持 hval：运行时可能是 {}，静态按元素类型拆箱会让下游
+// 投影/比较在空指针上崩溃——下游全部走全函数的动态分派
 emitArrayAt = (st, arr, idxV) =>
   let { o = vToOpnd(st, idxV) } in
   let { p = promote(o.st, o, "i64") } in
-  if (p.ty != "i64") { st = stEmit(p.st, "; ERROR: 数组下标须为 Int"), v = emptyV }
+  if (p.ty != "i64")
+    let { st1 = needRuntime(p.st) } in
+    let { ba = box(st1, arr) } in
+    let { bi = box(ba.st, idxV) } in
+    let { r = stEmitVal(bi.st, "call %HamValue @ham_at(%HamValue " + ba.text +
+                        ", %HamValue " + bi.text + ")") } in
+    { st = r.st, v = hvalV(r.name) }
   else
-    let { lenR = arrLenOpnd(p.st, arr) } in
-    let { st2 = stBoundsCheck(lenR.st, p.text, lenR.text) } in
-    let { sp = stEmitVal(st2, "getelementptr %HamArray, ptr " + arr.ptr + ", i32 0, i32 1") } in
-    let { sl = stEmitVal(sp.st, "load ptr, ptr " + sp.name) } in
-    let { se = stEmitVal(sl.st, "getelementptr %HamValue, ptr " + sl.name + ", i64 " + p.text) } in
-    let { hv = stEmitVal(se.st, "load %HamValue, ptr " + se.name) } in
-    // 统一 force：thunk 求值并记忆化，立即值原样返回
-    let { f = stEmitVal(hv.st, "call %HamValue @ham_force(%HamValue " + hv.name + ")") } in
-    if (arr.elem == "") { st = f.st, v = hvalV(f.name) }
-    else unboxDesc(f.st, f.name, arr.elem)
+    let { st1 = needRuntime(p.st) } in
+    let { r = stEmitVal(st1, "call %HamValue @ham_arr_at(ptr " + arr.ptr + ", i64 " + p.text + ")") } in
+    { st = r.st, v = hvalV(r.name) }
 
-// 字符串下标：ham_str_at（shim 自带边界检查），拆出 Char
+// 字符串下标：ham_str_at（shim 自带边界检查），拆出 Char；
+// 装箱下标走统一动态 ham_at（tag5 内部分派 ham_str_at，越界/非整数得 {}）
 emitStrAt = (st, v, idxV) =>
   let { h = strToHPtr(st, v) } in
   let { o = vToOpnd(h.st, idxV) } in
   let { p = promote(o.st, o, "i64") } in
-  if (p.ty != "i64") { st = stEmit(p.st, "; ERROR: 字符串下标须为 Int"), v = emptyV }
+  if (p.ty != "i64")
+    let { st1 = needRuntime(p.st) } in
+    let { bs = box(st1, v) } in
+    let { bi = box(bs.st, idxV) } in
+    let { r = stEmitVal(bi.st, "call %HamValue @ham_at(%HamValue " + bs.text +
+                        ", %HamValue " + bi.text + ")") } in
+    { st = r.st, v = hvalV(r.name) }
   else
+    // ham_str_at 越界得 {}（词法器依赖此终止）：结果保持 hval，拆箱 i8 会把 {} 谎成 NUL
     let { r = stEmitVal(p.st, "call %HamValue @ham_str_at(ptr " + h.text + ", i64 " + p.text + ")") } in
-    unboxFromHv(r.st, r.name, "i8")
+    { st = r.st, v = hvalV(r.name) }
 
 // 数组拼接：ham_array_concat 分配新数组 + memcpy；元素类型一致时延续
 arrayConcatV = (st, a, b) =>
   let { st1 = needRuntime(st) } in
   let { r = stEmitVal(st1, "call ptr @ham_array_concat(ptr " + a.ptr + ", ptr " + b.ptr + ")") } in
   { st = r.st,
-    v = harrV(r.name, "", if (descEq(a.elem, b.elem)) a.elem else "") }
+    v = harrV(r.name, "", descMerge(a.elem, b.elem)) }
 
 // 元素类型描述符：统一则记录（标量为 LLVM 类型字符串，容器为嵌套组合），异构或不可装箱则 "" 未知
 // 常量组合的树展开带燃料上限（st 内含全部声明 AST，全展开代价不可承受）；
@@ -579,12 +728,32 @@ vElemTyD <- (v, fuel) =>
 
 vElemTy = v => vElemTyD(v, 6)
 
-// "?" 初始哨兵；类型不一致归 "" 未知
-elemUnify = (cur, v) =>
-  let { t = vElemTy(v) } in
-  if (cur == "?") t
-  else if (descEq(t, cur)) cur
+// "?" 初始哨兵；类型不一致按键递归合并（异构组合数组，如 decl AST 列表，
+// 保留键表语义而非整体归 "" 未知——否则投影键表丢失，错误级联）
+elemUnify = (cur, v) => elemUnifyTy(cur, vElemTy(v))
+
+// 描述符合并：descEq 相同归一；任一侧未知（""）结果即未知——
+// 绝不能吸收成已知侧：装箱值运行时可能是 {} 或其他类型，
+// 信任已知侧会在 unboxDesc 时把字符串/数组拆成组合指针（{7, 字符串全局} 崩溃链）
+// 同 t 数组元素递归合并；同键组合逐键合并（不一致的键归 ""）
+descMerge <- (a, b) =>
+  if (descEq(a, b)) a
+  else if (a == "") ""
+  else if (b == "") ""
+  else if (isDescComb(a) && isDescComb(b) && (a.t == b.t))
+    (if (a.t == "harr") { t = "harr", elem = descMerge(a.elem, b.elem) }
+     else if (strArrEq(a.keys, b.keys, 0))
+       { t = "hcomb", keys = a.keys, tys = descMergeArr(a.tys, b.tys, 0, []) }
+     else "")
   else ""
+
+descMergeArr <- (a, b, i, acc) =>
+  if (i >= Array.length(a)) acc
+  else descMergeArr(a, b, i + 1, acc + [descMerge(a[i], b[i])])
+
+elemUnifyTy = (cur, t) =>
+  if (cur == "?") t
+  else descMerge(cur, t)
 
 // 逐槽位装箱并 store
 fillSlots <- (st, vals, slots, i, elem) =>
@@ -625,11 +794,6 @@ lazySlotSrc = (st, envId, node) =>
     let { b = boxPtr(t.st, t.text, 9) } in
     { st = b.st, text = b.text, ty = cc.elemOut }
 
-elemUnifyTy = (cur, t) =>
-  if (cur == "?") t
-  else if (descEq(t, cur)) cur
-  else ""
-
 fillLazySlots <- (st, envId, items, slots, i, elem) =>
   if (i >= Array.length(items)) { st = st, elem = elem }
   else
@@ -638,15 +802,37 @@ fillLazySlots <- (st, envId, items, slots, i, elem) =>
     let { st1 = stEmit(se.st, "store %HamValue " + src.text + ", ptr " + se.name) } in
     fillLazySlots(st1, envId, items, slots, i + 1, elemUnifyTy(elem, src.ty))
 
-// 数组字面量：ham_array_new + 逐槽位写入（常量立即值，表达式为 thunk）
+// 尝试把数组字面量整体编译为全局常量：全部元素为编译期常量时返回 ok=true
+// （门内允许 comb/array 节点：constHvInit 递归判定，失败回退运行时路由）
+tryConstArray <- (st, envId, items, i, vals, inits, elem) =>
+  if (i >= Array.length(items)) { st = st, vals = vals, inits = inits, elem = elem, ok = true }
+  else if (!(isConstNode(items[i]) || member(items[i].kind, ["comb", "array"])))
+    { st = st, vals = vals, inits = inits, elem = elem, ok = false }
+  else
+    let { e = evalE(st, envId, items[i]) } in
+    let { ci = constHvInit(e.st, e.v) } in
+    if (ci.ok)
+      tryConstArray(ci.st, envId, items, i + 1,
+                    vals + [e.v], inits + [ci.text], elemUnify(elem, e.v))
+    else { st = ci.st, vals = vals, inits = inits, elem = elem, ok = false }
+
+// 数组字面量：全常量走全局 HamArray（ops 表等字面量数组可跨函数捕获），
+// 否则 ham_array_new + 逐槽位写入（常量立即值，表达式为 thunk）
 evalArrayLit = (st, envId, items) =>
-  let { st1 = needRuntime(st) } in
-  let { n = stEmitVal(st1, "call ptr @ham_array_new(i64 " + str(Array.length(items)) + ")") } in
-  let { sp = stEmitVal(n.st, "getelementptr %HamArray, ptr " + n.name + ", i32 0, i32 1") } in
-  let { sl = stEmitVal(sp.st, "load ptr, ptr " + sp.name) } in
-  let { filled = fillLazySlots(sl.st, envId, items, sl.name, 0, "?") } in
-  { st = filled.st,
-    v = harrV(n.name, str(Array.length(items)), if (filled.elem == "?") "" else filled.elem) }
+  let { c = tryConstArray(st, envId, items, 0, [], [], "?") } in
+  if (c.ok)
+    let { g = addGlobalHArray(c.st, c.vals, c.inits) } in
+    { st = g.st,
+      v = harrV(g.name, str(Array.length(items)),
+          if (c.elem == "?") "" else c.elem) }
+  else
+    let { st1 = needRuntime(c.st) } in
+    let { n = stEmitVal(st1, "call ptr @ham_array_new(i64 " + str(Array.length(items)) + ")") } in
+    let { sp = stEmitVal(n.st, "getelementptr %HamArray, ptr " + n.name + ", i32 0, i32 1") } in
+    let { sl = stEmitVal(sp.st, "load ptr, ptr " + sp.name) } in
+    let { filled = fillLazySlots(sl.st, envId, items, sl.name, 0, "?") } in
+    { st = filled.st,
+      v = harrV(n.name, str(Array.length(items)), if (filled.elem == "?") "" else filled.elem) }
 
 // ---- 指令发射 ----
 
@@ -657,17 +843,48 @@ arithInstr = (op, isF) =>
   else if (op == "/") (if (isF) "fdiv" else "sdiv")
   else (if (isF) "frem" else "srem")
 
+arithOpCode = op =>
+  if (op == "+") 0
+  else if (op == "-") 1
+  else if (op == "*") 2
+  else if (op == "/") 3
+  else 4
+
+cmpOpCode = op =>
+  if (op == "<") 0
+  else if (op == ">") 1
+  else if (op == "<=") 2
+  else if (op == ">=") 3
+  else if (op == "==") 4
+  else 5
+
+// 装箱/指针操作数的动态分派回退：类型在编译期未知时交给运行时判定
+emitDynArith = (st, op, xv, yv) =>
+  let { st1 = needRuntime(st) } in
+  let { bx = box(st1, xv) } in
+  let { by = box(bx.st, yv) } in
+  let { r = stEmitVal(by.st, "call %HamValue @ham_arith(i32 " + str(arithOpCode(op)) +
+                      ", %HamValue " + bx.text + ", %HamValue " + by.text + ")") } in
+  { st = r.st, v = hvalV(r.name) }
+
 emitArith = (st, op, xv, yv) =>
-  let { x = vToOpnd(st, xv) } in
-  let { y = vToOpnd(x.st, yv) } in
-  if ((x.ty == "ptr") || (y.ty == "ptr"))
-    { st = stEmit(y.st, "; ERROR: 不支持运行时字符串运算"), v = emptyV }
+  // eval 全函数语义：{} 或组合/数组参与算术得 {}（静态可判直接归约；
+  // 一侧为装箱未知值时交运行时 ham_arith 判定，不匹配同样得 {}）
+  if ((xv.tag == "empty") || (yv.tag == "empty")) { st = st, v = emptyV }
+  else if (member(xv.tag, ["comb", "hcomb", "harr"]) || member(yv.tag, ["comb", "hcomb", "harr"]))
+    (if ((xv.tag == "hval") || (yv.tag == "hval")) emitDynArith(st, op, xv, yv)
+     else { st = st, v = emptyV })
   else
-    let { ty = if ((x.ty == "double") || (y.ty == "double")) "double" else "i64" } in
-    let { xp = promote(y.st, x, ty) } in
-    let { yp = promote(xp.st, y, ty) } in
-    let { r = stEmitVal(yp.st, arithInstr(op, ty == "double") + " " + ty + " " + xp.text + ", " + yp.text) } in
-    { st = r.st, v = opndV(r.name, ty) }
+    let { x = vToOpnd(st, xv) } in
+    let { y = vToOpnd(x.st, yv) } in
+    if (member(x.ty, ["ptr", "%HamValue"]) || member(y.ty, ["ptr", "%HamValue"]))
+      emitDynArith(y.st, op, xv, yv)
+    else
+      let { ty = if ((x.ty == "double") || (y.ty == "double")) "double" else "i64" } in
+      let { xp = promote(y.st, x, ty) } in
+      let { yp = promote(xp.st, y, ty) } in
+      let { r = stEmitVal(yp.st, arithInstr(op, ty == "double") + " " + ty + " " + xp.text + ", " + yp.text) } in
+      { st = r.st, v = opndV(r.name, ty) }
 
 cmpPred = (op, isF) =>
   if (op == "<") (if (isF) "olt" else "slt")
@@ -678,23 +895,49 @@ cmpPred = (op, isF) =>
   else (if (isF) "one" else "ne")
 
 emitCompare = (st, op, xv, yv) =>
-  let { x = vToOpnd(st, xv) } in
-  let { y = vToOpnd(x.st, yv) } in
-  if ((x.ty == "ptr") || (y.ty == "ptr"))
-    { st = stEmit(y.st, "; ERROR: 不支持运行时字符串比较"), v = emptyV }
+  // eval 全函数语义：{} 或组合/数组参与比较得 {}（falsy）；
+  // 一侧为装箱未知值时交运行时 ham_cmp（同 tag 指针同一性/跨域 {}）
+  if ((xv.tag == "empty") || (yv.tag == "empty")) { st = st, v = emptyV }
+  else if (member(xv.tag, ["comb", "hcomb", "harr"]) || member(yv.tag, ["comb", "hcomb", "harr"]))
+    (if ((xv.tag == "hval") || (yv.tag == "hval"))
+       let { st1 = needRuntime(st) } in
+       let { bx = box(st1, xv) } in
+       let { by = box(bx.st, yv) } in
+       let { r = stEmitVal(by.st, "call %HamValue @ham_cmp(i32 " + str(cmpOpCode(op)) +
+                           ", %HamValue " + bx.text + ", %HamValue " + by.text + ")") } in
+       unboxFromHv(r.st, r.name, "i1")
+     else { st = st, v = emptyV })
   else
-    let { ty = if ((x.ty == "double") || (y.ty == "double")) "double" else "i64" } in
-    let { xp = promote(y.st, x, ty) } in
-    let { yp = promote(xp.st, y, ty) } in
-    let { r = stEmitVal(yp.st, (if (ty == "double") "fcmp " else "icmp ") + cmpPred(op, ty == "double") + " " + ty + " " + xp.text + ", " + yp.text) } in
-    { st = r.st, v = opndV(r.name, "i1") }
+    let { x = vToOpnd(st, xv) } in
+    let { y = vToOpnd(x.st, yv) } in
+    if (member(x.ty, ["ptr", "%HamValue"]) || member(y.ty, ["ptr", "%HamValue"]))
+      let { st1 = needRuntime(y.st) } in
+      let { bx = box(st1, xv) } in
+      let { by = box(bx.st, yv) } in
+      let { r = stEmitVal(by.st, "call %HamValue @ham_cmp(i32 " + str(cmpOpCode(op)) +
+                          ", %HamValue " + bx.text + ", %HamValue " + by.text + ")") } in
+      unboxFromHv(r.st, r.name, "i1")
+    else
+      let { ty = if ((x.ty == "double") || (y.ty == "double")) "double" else "i64" } in
+      let { xp = promote(y.st, x, ty) } in
+      let { yp = promote(xp.st, y, ty) } in
+      let { r = stEmitVal(yp.st, (if (ty == "double") "fcmp " else "icmp ") + cmpPred(op, ty == "double") + " " + ty + " " + xp.text + ", " + yp.text) } in
+      { st = r.st, v = opndV(r.name, "i1") }
 
 condToI1 = (st, v) =>
-  let { o = vToOpnd(st, v) } in
-  if (o.ty == "i1") { st = o.st, name = o.text }
-  else if (o.ty == "i64")
-    let { r = stEmitVal(o.st, "icmp ne i64 " + o.text + ", 0") } in { st = r.st, name = r.name }
-  else { st = stEmit(o.st, "; ERROR: 条件须为 Bool 或 Int"), name = "0" }
+  // {} 为假（eval 全函数语义：越界/未命中等定义域外结果参与判断即假）
+  if (v.tag == "empty") { st = st, name = "0" }
+  else
+    let { o = vToOpnd(st, v) } in
+    if (o.ty == "i1") { st = o.st, name = o.text }
+    else if (o.ty == "i64")
+      let { r = stEmitVal(o.st, "icmp ne i64 " + o.text + ", 0") } in { st = r.st, name = r.name }
+    // 装箱值真值性：payload 非 0（Nothing tag=0/payload=0 为假，Bool/Int 按 payload，
+    // 指针 payload 恒非 0 为真）
+    else if (o.ty == "%HamValue")
+      let { p = stEmitVal(o.st, "extractvalue %HamValue " + o.text + ", 1") } in
+      let { c = stEmitVal(p.st, "icmp ne i64 " + p.name + ", 0") } in { st = c.st, name = c.name }
+    else { st = stEmit(o.st, "; ERROR: 条件须为 Bool 或 Int"), name = "0" }
 
 emitLogic = (st, op, xv, yv) =>
   let { x = condToI1(st, xv) } in
@@ -801,6 +1044,10 @@ callNative = (st, f, args) =>
        { st = r.st, v = hstrV(r.name) }
      else if ((a.tag == "opnd") && (a.ty == "i1") && ((a.text == "0") || (a.text == "1")))
        { st = st, v = strcV(if (a.text == "1") "true" else "false") }
+     else if (a.tag == "hval")
+       let { st1 = needRuntime(st) } in
+       let { r = stEmitVal(st1, "call ptr @ham_str_of(%HamValue " + a.text + ")") } in
+       { st = r.st, v = hstrV(r.name) }
      else { st = stEmit(st, "; ERROR: str 不支持该类型的值"), v = emptyV })
   else if (f.name == "code")
     let { a = args[0] } in
@@ -808,11 +1055,23 @@ callNative = (st, f, args) =>
      else if ((a.tag == "opnd") && (a.ty == "i8"))
        let { r = stEmitVal(st, "zext i8 " + a.text + " to i64") } in
        { st = r.st, v = opndV(r.name, "i64") }
+     else if (a.tag == "hval")
+       // ham_code 对非字符得 {}：结果保持 hval，拆箱 i64 会把 {} 谎成 0
+       let { st1 = needRuntime(st) } in
+       let { r = stEmitVal(st1, "call %HamValue @ham_code(%HamValue " + a.text + ")") } in
+       { st = r.st, v = hvalV(r.name) }
      else { st = stEmit(st, "; ERROR: code 的参数须为字符"), v = emptyV })
   else if (f.name == "arrAt")
     (if (args[0].tag == "harr") emitArrayAt(st, args[0], args[1])
      else if (member(args[0].tag, ["strc", "hstr"])) emitStrAt(st, args[0], args[1])
-     else { st = stEmit(st, "; ERROR: Array.at 的对象不是数组或字符串"), v = emptyV })
+     else if (args[0].tag == "hval")
+       let { st1 = needRuntime(st) } in
+       let { bi = box(st1, args[1]) } in
+       let { r = stEmitVal(bi.st, "call %HamValue @ham_at(%HamValue " + args[0].text +
+                           ", %HamValue " + bi.text + ")") } in
+       { st = r.st, v = hvalV(r.name) }
+     // eval 全函数语义：非数组/字符串下标得 {}
+     else { st = st, v = emptyV })
   else if (f.name == "arrLen")
     (if (args[0].tag == "harr")
        let { l = arrLenOpnd(st, args[0]) } in { st = l.st, v = opndV(l.text, "i64") }
@@ -822,7 +1081,13 @@ callNative = (st, f, args) =>
        let { lp = stEmitVal(st1, "getelementptr %HamString, ptr " + args[0].ptr + ", i32 0, i32 0") } in
        let { l = stEmitVal(lp.st, "load i64, ptr " + lp.name) } in
        { st = l.st, v = opndV(l.name, "i64") }
-     else { st = stEmit(st, "; ERROR: Array.length 的对象不是数组或字符串"), v = emptyV })
+     else if (args[0].tag == "hval")
+       // ham_len 对组合/{} 得 {}：结果保持 hval，拆箱 i64 会把 {} 谎成 0
+       let { st1 = needRuntime(st) } in
+       let { r = stEmitVal(st1, "call %HamValue @ham_len(%HamValue " + args[0].text + ")") } in
+       { st = r.st, v = hvalV(r.name) }
+     // eval 全函数语义：Array.length(组合/{} 等) 得 {}（isDescComb 等判别依赖此）
+     else { st = st, v = emptyV })
   else if (f.name == "arrConcat")
     (if ((args[0].tag == "harr") && (args[1].tag == "harr")) arrayConcatV(st, args[0], args[1])
      else { st = stEmit(st, "; ERROR: Array.concat 需要两个数组"), v = emptyV })
@@ -833,7 +1098,15 @@ callNative = (st, f, args) =>
        let { r = stEmitVal(bv.st, "call ptr @ham_array_modify(ptr " + args[0].ptr +
                                  ", i64 " + args[1].text + ", %HamValue " + bv.text + ")") } in
        { st = r.st, v = harrV(r.name, "", args[0].elem) }
-     else { st = stEmit(st, "; ERROR: Array.modify 需要（数组, i64 下标, 值）"), v = emptyV })
+     else
+       // 动态回退：装箱数组/下标，运行时判定（定义域外得 {}）
+       let { st1 = needRuntime(st) } in
+       let { ba = box(st1, args[0]) } in
+       let { bi = box(ba.st, args[1]) } in
+       let { bv = box(bi.st, args[2]) } in
+       let { r = stEmitVal(bv.st, "call %HamValue @ham_dyn_modify(%HamValue " + ba.text +
+                           ", %HamValue " + bi.text + ", %HamValue " + bv.text + ")") } in
+       { st = r.st, v = hvalV(r.name) })
   else if (f.name == "arrMap") arrHOF(st, args, "map")
   else if (f.name == "arrFilter") arrHOF(st, args, "filter")
   else if (f.name == "arrFold") arrHOF(st, args, "fold")
@@ -850,10 +1123,16 @@ anySymbolic = args => Array.fold(args, false, (found, a) =>
   found || ((a.tag == "opnd") && (a.text[0] == '%')) ||
   member(a.tag, ["hstr", "harr", "hval"]))
 
+// 调用实参转换：strc 必须物化为 HamString（vToOpnd 的裸 @.str 只适用于 printf）；
+// {} 装箱为 %HamValue{0,0}（形参按 hval 绑定，下游动态分派全函数化）
 argsToOpnds <- (st, args, i, acc) =>
   if (i >= Array.length(args)) { st = st, opnds = acc }
   else
-    let { o = vToOpnd(st, args[i]) } in
+    let { o = if (args[i].tag == "strc")
+                let { h = strToHPtr(st, args[i]) } in { st = h.st, text = h.text, ty = "ptr" }
+              else if (args[i].tag == "empty")
+                let { b = box(st, args[i]) } in { st = b.st, text = b.text, ty = "%HamValue" }
+              else vToOpnd(st, args[i]) } in
     argsToOpnds(o.st, args, i + 1, acc + [{ text = o.text, ty = o.ty }])
 
 bindParams <- (st, envId, params, vals, i) =>
@@ -879,25 +1158,28 @@ catNameToTy = name =>
   else if (name == "String") "ptr"
   else ""
 
+// 范畴标注的返回描述符：ptr 范畴给语义 tag，标量范畴给 LLVM 类型字符串
+// （统一 ABI 下 emitFnCall 按描述符从 %HamValue 拆箱）
+catNameToRetDesc = name =>
+  if (name == "Int") "i64"
+  else if (name == "Float") "double"
+  else if (name == "Bool") "i1"
+  else if (name == "Char") "i8"
+  else if (name == "String") "hstr"
+  else ""
+
 findCompiled = (compiled, cloId, sig) =>
   Array.fold(compiled, {}, (hit, c) =>
     if ((c.cloId == cloId) && (c.sig == sig)) c else hit)
 
-emitFnCall = (st, entry, opnds) =>
+// 形参名不能叫 entry：与函数体首块标签 entry: 冲突（LLVM 值命名空间共享）
+emitFnCall = (st, ent, opnds) =>
   let { argText = Array.fold(opnds, "", (acc, o) =>
         if (acc == "") o.ty + " " + o.text else acc + ", " + o.ty + " " + o.text) } in
-  let { r = stEmitVal(st, "call " + entry.retTy + " @" + entry.name + "(" + argText + ")") } in
-  // ptr 返回值按注册表里的真实返回描述符恢复语义 tag（曾为 hstr 一刀切，导致
-  // 返回组合/数组的函数在调用方被误判为字符串，投影/下标全线 ERROR）
-  { st = r.st,
-    v = if (entry.retTy == "ptr")
-          let { d = entry.retDesc } in
-          (if (isDescComb(d))
-             (if (d.t == "harr") harrV(r.name, "", d.elem)
-              else hcombV(r.name, d.keys, d.tys))
-           else if (d == "hstr") hstrV(r.name)
-           else hvalV(r.name))
-        else opndV(r.name, entry.retTy) }
+  let { r = stEmitVal(st, "call %HamValue @" + ent.name + "(" + argText + ")") } in
+  // 统一 ABI：所有编译函数返回 %HamValue，按注册表描述符拆箱恢复语义 tag；
+  // 递归回边（retDesc 尚为 ""）得 hval，phi 合并时按对侧描述符还原
+  unboxDesc(r.st, r.name, ent.retDesc)
 
 // (ty %name, ...) 形式的形参声明文本
 paramDeclsText <- (params, opnds, i, acc) =>
@@ -919,22 +1201,23 @@ sigOf <- (args, i, acc) =>
   if (i >= Array.length(args)) acc
   else sigOf(args, i + 1, acc + vSig(args[i]) + ";")
 
-// 闭包编译为 LLVM 函数：先注册再编译函数体，递归调用命中编译中条目即回边
+// 闭包编译为 LLVM 函数：先注册再编译函数体，递归调用命中编译中条目即回边。
+// 统一 ABI 下回边与常规调用同形（%HamValue 返回）；retDesc 未出时为 ""，
+// 结果 hval，经 boxed phi 按对侧描述符还原——无需 prov 预发与校验
 compileCall = (st, fn, args) =>
   let { ao = argsToOpnds(st, args, 0, []) } in
   let { sig = sigOf(args, 0, "") } in
   let { hit = findCompiled(ao.st.compiled, fn.id, sig) } in
   if (hit == {})
     compileNewFn(ao.st, fn, args, ao.opnds, sig)
-  else if (hit.retKnown)
-    emitFnCall(ao.st, hit, ao.opnds)
   else
-    { st = stEmit(ao.st, "; ERROR: 递归函数需要 -> 返回值类型标注"), v = emptyV }
+    emitFnCall(ao.st, hit, ao.opnds)
 
-// 捕获值是否可安全嵌入编译期（常量文本/编译期组合）
+// 捕获值是否可安全嵌入编译期（常量文本/编译期组合/全局常量引用）
 capIsCompileTime = v =>
   if (v.tag == "opnd") v.text[0] != '%'
   else if (v.tag == "comb") Array.fold(v.items, true, (ok, it) => ok && capIsCompileTime(it.value))
+  else if (member(v.tag, ["hstr", "harr", "hcomb"])) v.ptr[0] == '@'
   else member(v.tag, ["strc", "charc", "empty"])
 
 // 普通编译函数（compileCall 路径）不支持捕获运行时值：检出即 ERROR，防止跨函数非法 SSA 引用
@@ -945,6 +1228,15 @@ checkRuntimeCaps <- (st, caps, i) =>
     else stEmit(st, "; ERROR: 普通编译函数暂不支持捕获运行时值（" + caps[i].name + "），请显式传参"),
     caps, i + 1)
 
+// 预填返回描述符表（第二遍编译用）：pass1 由 phi 合并推导出回边函数的真实
+// 返回描述符，pass2 注册时即有，回边调用点直接正确拆箱
+lookupPre <- (pre, cloId, sig) =>
+  if (Array.length(pre) == 0) ""
+  else
+    let { hit = Array.fold(pre, {}, (h, p) =>
+          if ((p.cloId == cloId) && (p.sig == sig)) p else h) } in
+    if (hit == {}) "" else hit.retDesc
+
 compileNewFn = (st, fn, args, opnds, sig) =>
   let { capNames = fvOf(fn.body, paramBound(fn.params), []) } in
   let { rc = resolveCaps(st, fn.env, capNames, 0, []) } in
@@ -952,41 +1244,66 @@ compileNewFn = (st, fn, args, opnds, sig) =>
   let { fnName = "ham_" + str(stG.fnCounter) } in
   let { paramTys = Array.map(opnds, o => o.ty) } in
   let { retKnown = (fn.ret != "") } in
-  let { retTy = if (retKnown) catNameToTy(fn.ret) else "i64" } in
+  let { regDesc = if (retKnown) catNameToRetDesc(fn.ret)
+                  else lookupPre(st.preDesc, fn.id, sig) } in
   let { st1 = stG <| { fnCounter = stG.fnCounter + 1,
                       compiled = stG.compiled + [{ cloId = fn.id, sig = sig, name = fnName,
-                                                  retTy = retTy, paramTys = paramTys,
-                                                  retKnown = retKnown, retDesc = "" }] } } in
+                                                  retTy = "%HamValue", paramTys = paramTys,
+                                                  retKnown = retKnown,
+                                                  retDesc = regDesc }] } } in
   // 新函数上下文：out/counter/label 独立，编译完恢复父上下文
   let { st2 = st1 <| { out = [], outP = [], counter = 0, curLabel = "entry" } } in
   let { e = envNew(st2, fn.env) } in
   let { st3 = bindFnParams(e.st, e.id, fn.params, args, opnds, 0) } in
   let { bodyR = evalE(st3, e.id, fn.body) } in
-  let { res = vToOpnd(bodyR.st, bodyR.v) } in
-  let { fin = finishFn(res.st, fn.id, sig, res, retTy, retKnown, retDescOf(bodyR.v)) } in
+  let { fin = finishFn(bodyR.st, fn.id, sig, bodyR.v, retKnown, regDesc) } in
   let { paramDecls = paramDeclsText(fn.params, opnds, 0, "") } in
-  let { fnText = "define " + fin.retTy + " @" + fnName + "(" + paramDecls + ") {\nentry:\n" +
+  let { fnText = "define %HamValue @" + fnName + "(" + paramDecls + ") {\nentry:\n" +
                   harvest(fin.st.out, fin.st.outP) + "}\n\n" } in
   let { st8 = fin.st <| { out = st1.out, outP = st1.outP, counter = st1.counter,
                           curLabel = st1.curLabel,
                           funcs = fin.st.funcs + [fnText] } } in
   emitFnCall(st8, findCompiled(st8.compiled, fn.id, sig), opnds)
 
-// 返回值完整描述符（emitFnCall 的 ptr 结果恢复语义 tag 用）：
-// hcomb/harr 保留键表/元素描述符；hstr 为字符串；comb 取 vElemTy；其余给空
+// 值的描述符视角（phi 合并用）：与 retDescOf 同构
+vDescOf = v =>
+  if (v.tag == "harr") { t = "harr", elem = v.elem }
+  else if (v.tag == "hcomb") { t = "hcomb", keys = v.keys, tys = v.tys }
+  else if (v.tag == "hstr") "hstr"
+  else if (v.tag == "comb") vElemTy(v)
+  else if (v.tag == "opnd") v.ty
+  else ""
+
+// 按描述符从 SSA 名恢复值语义 tag
+descToV = (name, ty, d) =>
+  if (isDescComb(d))
+    (if (d.t == "harr") harrV(name, "", d.elem)
+     else hcombV(name, d.keys, d.tys))
+  else if (d == "hstr") hstrV(name)
+  else if (d == "") (if (ty == "ptr") hvalV(name) else opndV(name, ty))
+  else opndV(name, ty)
+
+// 返回值完整描述符（emitFnCall 按描述符拆箱用）：
+// hcomb/harr 保留键表/元素描述符；hstr 为字符串；comb 取 vElemTy；标量给 LLVM 类型
 retDescOf = v =>
   if (v.tag == "hcomb") { t = "hcomb", keys = v.keys, tys = v.tys }
   else if (v.tag == "harr") { t = "harr", elem = v.elem }
   else if (v.tag == "hstr") "hstr"
   else if (v.tag == "comb") vElemTy(v)
+  else if (v.tag == "opnd") v.ty
+  else if (v.tag == "charc") "i8"
   else ""
 
-// 形参绑定为 SSA 占位符（%pN 编号参数名）；hstr/harr/comb 实参保留语义 tag
+// 形参绑定为 SSA 占位符（%pN 编号参数名）；strc/hstr/harr/comb 实参保留语义 tag：
+// strc 实参按 HamString 绑定（参数声明为 ptr），否则 acc + src[i] 之类的
+// 字符串拼接会落入数值运算；charc 按 i8 绑定；hval 保持 boxed（extractvalue 用）
 bindFnParams <- (st, envId, params, args, opnds, i) =>
   if (i >= Array.length(params)) st
   else
     let { p = params[i] } in
     let { v = if (args[i].tag == "hstr") hstrV("%" + p.name)
+              else if (args[i].tag == "strc") hstrV("%" + p.name)
+              else if (args[i].tag == "charc") opndV("%" + p.name, "i8")
               else if (args[i].tag == "harr") harrV("%" + p.name, "", args[i].elem)
               else if (args[i].tag == "comb")
                 hcombV("%" + p.name,
@@ -994,24 +1311,32 @@ bindFnParams <- (st, envId, params, args, opnds, i) =>
                        Array.map(args[i].items, it => vElemTy(it.value)))
               else if (args[i].tag == "hcomb")
                 hcombV("%" + p.name, args[i].keys, args[i].tys)
+              else if (args[i].tag == "hval") hvalV("%" + p.name)
+              else if (args[i].tag == "empty") hvalV("%" + p.name)
               else opndV("%" + p.name, opnds[i].ty) } in
     let { st1 = envDefine(st, envId, p.name, v) } in
     bindFnParams(st1, envId, params, args, opnds, i + 1)
 
-// 收尾：返回类型推断（并回填注册表）或校验 + ret
-finishFn = (st, cloId, sig, res, retTy, retKnown, retDesc) =>
-  if (retKnown)
-    let { rp = promote(st, res, retTy) } in
-    if (rp.ty == retTy) { st = stEmit(rp.st, "ret " + retTy + " " + rp.text), retTy = retTy }
-    else { st = stEmit(rp.st, "; ERROR: 函数体类型与 -> 返回值标注不符"), retTy = retTy }
-  else
-    { st = stEmit(st <| { compiled = Array.map(st.compiled, c =>
-                  if ((c.cloId == cloId) && (c.sig == sig))
-                    { cloId = c.cloId, sig = c.sig, name = c.name, retTy = res.ty,
-                      paramTys = c.paramTys, retKnown = true, retDesc = retDesc }
-                  else c) },
-            "ret " + res.ty + " " + res.text),
-      retTy = res.ty }
+// 收尾：装箱 ret（统一 ABI）+ 回填注册表返回描述符（未标注按函数体推断，
+// 已标注保留标注描述符）；标注与函数体描述符不一致且可判定时报错
+finishFn = (st, cloId, sig, res, retKnown, annDesc) =>
+  let { bx = box(st, res) } in
+  let { stR = stEmit(bx.st, "ret %HamValue " + bx.text) } in
+  let { bodyDesc = retDescOf(res) } in
+  let { rd = if (retKnown) annDesc else bodyDesc } in
+  let { stC = if (retKnown && (bodyDesc != "") && (annDesc != "") &&
+                  (!descEq(bodyDesc, annDesc)))
+                stEmit(stR, "; ERROR: 函数体类型与 -> 返回值标注不符")
+              else stR } in
+  // 注意：字面量顺序绑定，retDesc 的判定必须在字面量外完成——
+  // 否则 retKnown 会被字面量自己的绑定遮蔽
+  let { stU = stC <| { compiled = Array.map(stC.compiled, c =>
+            if ((c.cloId == cloId) && (c.sig == sig))
+              { cloId = c.cloId, sig = c.sig, name = c.name, retTy = "%HamValue",
+                paramTys = c.paramTys, retKnown = true,
+                retDesc = rd }
+            else c) } } in
+  { st = stU, retTy = "%HamValue" }
 
 // ---- 自由变量分析（闭包捕获，编译期 AST 遍历）----
 
@@ -1068,6 +1393,7 @@ fvOf = (node, bound, acc) =>
 capIsSafe = v =>
   if (v.tag == "opnd") v.text[0] != '%'
   else if (v.tag == "comb") Array.fold(v.items, true, (ok, it) => ok && capIsSafe(it.value))
+  else if (member(v.tag, ["hstr", "harr", "hcomb"])) v.ptr[0] == '@'
   else member(v.tag, ["native", "clos", "strc", "charc", "empty"])
 
 // 解析自由变量为捕获表：
@@ -1105,18 +1431,20 @@ bindCaps <- (st, envId, caps, slots, i) =>
               else unboxDesc(hv.st, hv.name, vElemTy(c.value)) } in
     bindCaps(envDefine(b.st, envId, c.name, b.v), envId, caps, slots, i + 1)
 
-// boxed 形参：map/filter 的 p0 为元素，fold 的 p0/p1 为累加器/元素
+// boxed 形参：一律保持 hval——全函数语义下任何动态运算都可能在运行时产出 {}，
+// 按静态描述符（尤其指针类）拆箱会把 {} 变成空指针对象（{5,0} 崩溃链的根源）；
+// 标量/容器操作经 fat-runtime 动态分派保证 {} 正确传播
 bindBoxedParams <- (st, envId, params, conv, elemTy, accTy, i) =>
   if (i >= Array.length(params)) st
   else
-    let { ty = if ((i == 1) || ((i == 0) && (conv != "fold"))) elemTy else accTy } in
-    let { b = if (ty == "") { st = st, v = hvalV("%p" + str(i)) }
-              else unboxDesc(st, "%p" + str(i), ty) } in
-    bindBoxedParams(envDefine(b.st, envId, params[i].name, b.v), envId,
+    bindBoxedParams(envDefine(st, envId, params[i].name, hvalV("%p" + str(i))), envId,
                     params, conv, elemTy, accTy, i + 1)
 
+// fold 累加器一致性检查（lint 级）：任一侧描述符未知（""）即放行——
+// 统一 %HamValue ABI 下运行时装箱兜底，未知不代表不一致
 checkFoldTy = (st, v, accTy) =>
   if (accTy == "") st
+  else if (vElemTy(v) == "") st
   else if (descEq(vElemTy(v), accTy)) st
   else stEmit(st, "; ERROR: fold 累加器类型不一致（" + descText(accTy) + " 与 " +
                   descText(vElemTy(v)) + "）")
@@ -1173,8 +1501,29 @@ buildClosure = (st, fnName, caps) =>
   { st = clo.st, text = clo.name }
 
 arrHOF = (st, args, conv) =>
-  if ((args[0].tag != "harr") || (args[Array.length(args) - 1].tag != "clos"))
-    { st = stEmit(st, "; ERROR: Array." + conv + " 需要数组与函数"), v = emptyV }
+  if ((args[0].tag == "hval") && (args[Array.length(args) - 1].tag == "clos") &&
+      (if (conv == "fold") Array.length(args) == 3 else Array.length(args) == 2))
+    // 动态分派：数组为装箱未知形状，运行时经 ham_force 拆出后逐元素调用
+    let { fn = args[Array.length(args) - 1] } in
+    let { accTy = if (conv == "fold") vElemTy(args[1]) else "" } in
+    let { cc = compileClosureFn(needRuntime(st), fn, conv, "", accTy) } in
+    let { cl = buildClosure(cc.st, cc.name, cc.caps) } in
+    let { ba = box(cl.st, args[0]) } in
+    (if (conv == "map")
+       let { r = stEmitVal(ba.st, "call ptr @ham_dyn_map(%HamValue " + ba.text + ", ptr " + cl.text + ")") } in
+       { st = r.st, v = harrV(r.name, "", cc.elemOut) }
+     else if (conv == "filter")
+       let { r = stEmitVal(ba.st, "call ptr @ham_dyn_filter(%HamValue " + ba.text + ", ptr " + cl.text + ")") } in
+       { st = r.st, v = harrV(r.name, "", "") }
+     else
+       let { ib = box(ba.st, args[1]) } in
+       let { r = stEmitVal(ib.st, "call %HamValue @ham_dyn_fold(%HamValue " + ba.text +
+             ", %HamValue " + ib.text + ", ptr " + cl.text + ")") } in
+       // fold 结果保持装箱：运行时可因定义域外元素归约为 {}，按 accTy 拆箱会撒谎
+       { st = r.st, v = hvalV(r.name) })
+  else if ((args[0].tag != "harr") || (args[Array.length(args) - 1].tag != "clos"))
+    // eval 全函数语义：Array.map/filter/fold 作用于非数组得 {}
+    { st = st, v = emptyV }
   else if (((conv == "fold") && (Array.length(args) != 3)) ||
            ((conv != "fold") && (Array.length(args) != 2)))
     { st = stEmit(st, "; ERROR: Array." + conv + " 实参数量不对"), v = emptyV }
@@ -1200,8 +1549,8 @@ finishHOF = (st, arr, args, conv, clo, elemOut, accTy) =>
     let { ib = box(st, args[1]) } in
     let { r = stEmitVal(ib.st, "call %HamValue @ham_array_fold(ptr " + arr.ptr +
           ", %HamValue " + ib.text + ", ptr " + clo + ")") } in
-    if (accTy == "") { st = r.st, v = hvalV(r.name) }
-    else unboxDesc(r.st, r.name, accTy)
+    // 同上：fold 结果保持装箱（{} 传播安全）
+    { st = r.st, v = hvalV(r.name) }
 
 callValue = (st, fn, args) =>
   if (fn.tag == "empty") { st = st, v = emptyV }
@@ -1234,6 +1583,10 @@ evalIf = (st, envId, node) =>
     let { cn = condToI1(c.st, c.v) } in
     branchIf(cn.st, envId, node, cn.name)
 
+// phi 合并统一走装箱：两分支各自 box 到 %HamValue（标量仅寄存器插值，LLVM 可折叠；
+// comb 物化留在各自前驱块），merge 处 phi 后按描述符合并结果拆箱。
+// 好处：prov 递归占位（%HamValue）与任何分支类型都可合并，且不会产生
+// 「前驱标签引用 merge 块指令」的非法 SSA
 branchIf = (st, envId, node, condName) =>
   let { l1 = stFreshLabel(st, "then") } in
   let { l2 = stFreshLabel(l1.st, "else") } in
@@ -1241,31 +1594,26 @@ branchIf = (st, envId, node, condName) =>
   let { st1 = stEmit(l3.st, "br i1 " + condName + ", label %" + l1.name + ", label %" + l2.name) } in
   let { st2 = stBeginBlock(st1, l1.name) } in
   let { t = evalE(st2, envId, node.then) } in
-  let { thenEnd = t.st.curLabel } in
-  let { st3 = stBr(t.st, l3.name) } in
+  let { tb = box(t.st, t.v) } in
+  let { thenEnd = tb.st.curLabel } in
+  let { st3 = stBr(tb.st, l3.name) } in
   let { st4 = stBeginBlock(st3, l2.name) } in
   let { e = if (node.els.kind == "empty") { st = st4, v = emptyV } else evalE(st4, envId, node.els) } in
-  let { elseEnd = e.st.curLabel } in
-  let { st5 = stBr(e.st, l3.name) } in
-  let { st6 = stBeginBlock(st5, l3.name) } in
+  let { eb = box(e.st, e.v) } in
+  let { elseEnd = eb.st.curLabel } in
+  let { st5 = stBr(eb.st, l3.name) } in
+  let { st6 = needRuntime(stBeginBlock(st5, l3.name)) } in
   if ((t.v.tag == "empty") && (e.v.tag == "empty")) { st = st6, v = emptyV }
   else if ((t.v.tag == "empty") || (e.v.tag == "empty"))
-    { st = stEmit(st6, "; ERROR: 符号条件下某分支为 {}，无法合并控制流"), v = emptyV }
+    // {} 的正式编码：%HamValue{tag=0}（Nothing）。与值分支合并后保持 boxed，
+    // 调用方的 v == {} 走 hvEqEmpty 运行时 tag 判定（findItem 基例即此模式）
+    let { r = stEmitVal(st6, "phi %HamValue [ " + tb.text + ", %" + thenEnd +
+                          " ], [ " + eb.text + ", %" + elseEnd + " ]") } in
+    { st = r.st, v = hvalV(r.name) }
   else
-    let { x = vToOpnd(st6, t.v) } in
-    let { y = vToOpnd(x.st, e.v) } in
-    let { ty = if ((x.ty == "double") || (y.ty == "double")) "double" else x.ty } in
-    let { xp = promote(y.st, x, ty) } in
-    let { yp = promote(xp.st, y, ty) } in
-    if (yp.ty != xp.ty)
-      { st = stEmit(yp.st, "; ERROR: if 两个分支的值类型不一致"), v = emptyV }
-    else
-      let { r = stEmitVal(yp.st, "phi " + xp.ty + " [ " + xp.text + ", %" + thenEnd +
-                            " ], [ " + yp.text + ", %" + elseEnd + " ]") } in
-      // 两分支同为 hstr 时保留语义 tag，输出才能走 HamString 路径
-      { st = r.st,
-        v = if ((t.v.tag == "hstr") && (e.v.tag == "hstr")) hstrV(r.name)
-            else opndV(r.name, xp.ty) }
+    let { r = stEmitVal(st6, "phi %HamValue [ " + tb.text + ", %" + thenEnd +
+                          " ], [ " + eb.text + ", %" + elseEnd + " ]") } in
+    unboxDesc(r.st, r.name, descMerge(vDescOf(t.v), vDescOf(e.v)))
 
 // 组合字面量：顺序绑定，后面的键可见前面的键；<- 自引用经环境表间接实现
 evalCombLit = (st, envId, binds) =>
@@ -1292,7 +1640,7 @@ declMatches = (d, name) =>
   if (d.name == name) true
   else member(name, d.pattern)
 
-lastDeclIdx <- (lazy, name, i, best) =>
+lastDeclIdx <- (lazy, name, i, best) -> Int =>
   if (i >= Array.length(lazy)) best
   else lastDeclIdx(lazy, name, i + 1, if (declMatches(lazy[i], name)) i else best)
 
@@ -1333,11 +1681,10 @@ evalBinary = (st, envId, node) =>
   else if (member(op, ["+", "-", "*", "/", "%"]))
     let { l = evalE(st, envId, node.lhs) } in
     let { r = evalE(l.st, envId, node.rhs) } in
-    // "+" 的多义路由：字符串/字符拼接 > 数组拼接 > 数值运算
+    // "+" 的多义路由：字符串/字符（含运行时 i8 字符）拼接 > 数组拼接 > 数值运算
     (if ((op == "+") && isStrLit(l.v) && isStrLit(r.v))
        { st = r.st, v = strcV(litText(l.v) + litText(r.v)) }
-     else if ((op == "+") && ((member(l.v.tag, ["strc", "charc", "hstr"])) ||
-                              (member(r.v.tag, ["strc", "charc", "hstr"]))))
+     else if ((op == "+") && (isStrLikeV(l.v) || isStrLikeV(r.v)))
        emitStrConcat(r.st, l.v, r.v)
      else if ((op == "+") && (l.v.tag == "harr") && (r.v.tag == "harr"))
        arrayConcatV(r.st, l.v, r.v)
@@ -1358,9 +1705,22 @@ evalBinary = (st, envId, node) =>
     let { l = evalE(st, envId, node.lhs) } in
     let { r = evalE(l.st, envId, node.rhs) } in
     if ((l.v.tag == "comb") && (r.v.tag == "comb"))
-      { st = r.st, v = combV(l.v.items + r.v.items) }
+      // 去重合并（combSet 原位替换）：与 seed CombV::set 及运行时 ham_comb_override
+      // 的键序语义对齐——否则重复键物化后，投影首匹配（combKeyIdx/ham_comb_proj）
+      // 会读到陈旧槽位，与编译期 combFind 末匹配语义分歧
+      { st = r.st,
+        v = combV(Array.fold(r.v.items, l.v.items,
+                  (acc, it) => combSet(acc, it.key, it.value))) }
     else if (member(l.v.tag, ["comb", "hcomb"]) && member(r.v.tag, ["comb", "hcomb"]))
       emitCombOverride(r.st, l.v, r.v)
+    else if ((l.v.tag == "hval") || (r.v.tag == "hval"))
+      // 动态覆写：任一侧形状未知，运行时按键表合并（rhs 覆写 lhs）
+      let { st1 = needRuntime(r.st) } in
+      let { bl = box(st1, l.v) } in
+      let { br2 = box(bl.st, r.v) } in
+      let { ro = stEmitVal(br2.st, "call %HamValue @ham_comb_override(%HamValue " + bl.text +
+                            ", %HamValue " + br2.text + ")") } in
+      { st = ro.st, v = hvalV(ro.name) }
     else { st = stEmit(r.st, "; ERROR: seed 不支持值 <| 组合 的多面值"), v = emptyV }
   else if (op == "|>")
     let { l = evalE(st, envId, node.lhs) } in
@@ -1370,6 +1730,9 @@ evalBinary = (st, envId, node) =>
     let { l = evalE(st, envId, node.lhs) } in
     let { r = evalE(l.st, envId, node.rhs) } in
     { st = stEmit(r.st, "; ERROR: 暂不支持的运算符 " + op), v = emptyV }
+
+// 字符值判别：编译期字符常量或运行时 i8（Char）
+isCharV = v => (v.tag == "charc") || ((v.tag == "opnd") && (v.ty == "i8"))
 
 emitEq = (st, op, xv, yv) =>
   // {} 语义：两侧皆空为 true（==）/ false（!=）；一侧为空得 {}；hval 走运行时 tag 判定
@@ -1382,13 +1745,37 @@ emitEq = (st, op, xv, yv) =>
     { st = st, v = opndV(if ((xv.v == yv.v) == (op == "==")) "1" else "0", "i1") }
   else if ((xv.tag == "charc") && (yv.tag == "charc"))
     { st = st, v = opndV(if ((xv.c == yv.c) == (op == "==")) "1" else "0", "i1") }
+  // 两侧皆字符（含运行时 i8 参数）：按 i8 数值比较，不能走字符串路由
+  else if (isCharV(xv) && isCharV(yv))
+    let { r = emitCompare(st, op, xv, yv) } in { st = r.st, v = r.v }
+  // 组合/数组参与等值：一侧装箱未知走 ham_cmp（同 tag 指针同一性），
+  // 双侧静态容器按 eval 语义得 {}（falsy）
+  else if (member(xv.tag, ["comb", "hcomb", "harr"]) || member(yv.tag, ["comb", "hcomb", "harr"]))
+    (if ((xv.tag == "hval") || (yv.tag == "hval"))
+       let { st1 = needRuntime(st) } in
+       let { bx = box(st1, xv) } in
+       let { by = box(bx.st, yv) } in
+       let { r = stEmitVal(by.st, "call %HamValue @ham_cmp(i32 " + str(cmpOpCode(op)) +
+                           ", %HamValue " + bx.text + ", %HamValue " + by.text + ")") } in
+       unboxFromHv(r.st, r.name, "i1")
+     else { st = st, v = emptyV })
   else if (member(xv.tag, ["strc", "charc", "hstr"]) || member(yv.tag, ["strc", "charc", "hstr"]))
-    let { lh = strToHPtr(st, xv) } in
-    let { rh = strToHPtr(lh.st, yv) } in
-    let { c = stEmitVal(rh.st, "call i32 @ham_str_eq(ptr " + lh.text + ", ptr " + rh.text + ")") } in
-    let { b = stEmitVal(c.st, "trunc i32 " + c.name + " to i1") } in
-    (if (op == "==") { st = b.st, v = opndV(b.name, "i1") }
-     else let { x = stEmitVal(b.st, "xor i1 " + b.name + ", 1") } in { st = x.st, v = opndV(x.name, "i1") })
+    // 一侧装箱未知：不能 ham_str_of（{} 哨兵会 trap），走 ham_cmp——
+    // 运行时 tag5==tag5 等值，跨域（{} 等）返回 {} 即 falsy
+    (if ((xv.tag == "hval") || (yv.tag == "hval"))
+       let { st1 = needRuntime(st) } in
+       let { bx = box(st1, xv) } in
+       let { by = box(bx.st, yv) } in
+       let { r = stEmitVal(by.st, "call %HamValue @ham_cmp(i32 " + str(cmpOpCode(op)) +
+                           ", %HamValue " + bx.text + ", %HamValue " + by.text + ")") } in
+       unboxFromHv(r.st, r.name, "i1")
+     else
+       let { lh = strToHPtr(st, xv) } in
+       let { rh = strToHPtr(lh.st, yv) } in
+       let { c = stEmitVal(rh.st, "call i32 @ham_str_eq(ptr " + lh.text + ", ptr " + rh.text + ")") } in
+       let { b = stEmitVal(c.st, "trunc i32 " + c.name + " to i1") } in
+       (if (op == "==") { st = b.st, v = opndV(b.name, "i1") }
+        else let { x = stEmitVal(b.st, "xor i1 " + b.name + ", 1") } in { st = x.st, v = opndV(x.name, "i1") }))
   else
     let { r = emitCompare(st, op, xv, yv) } in { st = r.st, v = r.v }
 
@@ -1432,7 +1819,14 @@ evalE = (st, envId, node) =>
     let { x = evalE(o.st, envId, node.idx) } in
     (if (o.v.tag == "harr") emitArrayAt(x.st, o.v, x.v)
      else if (member(o.v.tag, ["strc", "hstr"])) emitStrAt(x.st, o.v, x.v)
-     else { st = stEmit(x.st, "; ERROR: 下标对象不是数组或字符串"), v = emptyV })
+     else if (o.v.tag == "hval")
+       let { st1 = needRuntime(x.st) } in
+       let { a2 = box(st1, x.v) } in
+       let { r = stEmitVal(a2.st, "call %HamValue @ham_at(%HamValue " + o.v.text +
+                           ", %HamValue " + a2.text + ")") } in
+       { st = r.st, v = hvalV(r.name) }
+     // eval 全函数语义：非数组/字符串/{}/组合下标得 {}
+     else { st = x.st, v = emptyV })
   else if (node.kind == "array") evalArrayLit(st, envId, node.items)
   else if (node.kind == "let")
     let { c = evalE(st, envId, node.comb) } in
@@ -1470,6 +1864,15 @@ evalNeg = (st, v) =>
     let { r = stEmitVal(o.st, "fneg double " + o.text) } in { st = r.st, v = opndV(r.name, "double") }
   else { st = stEmit(o.st, "; ERROR: 取负只支持数值"), v = emptyV }
 
+// 动态组合投影：运行时按键名查表（键不在编译期键表或对象为装箱未知形状时回退）
+emitDynProj = (st, obj, key) =>
+  let { st1 = needRuntime(st) } in
+  let { k = addGlobalHString(st1, key) } in
+  let { b = box(k.st, obj) } in
+  let { r = stEmitVal(b.st, "call %HamValue @ham_comb_proj(%HamValue " + b.text +
+                      ", ptr " + k.name + ")") } in
+  { st = r.st, v = hvalV(r.name) }
+
 // 投影：组合键；hcomb 走运行时槽位 load；神谕函数捕获宿主组合；零参神谕投影即调用
 evalProject = (st, obj, key) =>
   if (obj.tag == "empty") { st = st, v = emptyV }
@@ -1483,7 +1886,7 @@ evalProject = (st, obj, key) =>
     else { st = st, v = v }
   else if (obj.tag == "hcomb")
     let { idx = combKeyIdx(obj.keys, key, 0) } in
-    (if (idx < 0) { st = stEmit(st, "; ERROR: 组合无键 " + key), v = emptyV }
+    (if (idx < 0) emitDynProj(st, obj, key)
      else
        let { st1 = needRuntime(st) } in
        let { sp = stEmitVal(st1, "getelementptr %HamComb, ptr " + obj.ptr + ", i32 0, i32 1") } in
@@ -1492,13 +1895,14 @@ evalProject = (st, obj, key) =>
        let { hv = stEmitVal(se.st, "load %HamValue, ptr " + se.name) } in
        if (obj.tys[idx] == "") { st = hv.st, v = hvalV(hv.name) }
        else unboxDesc(hv.st, hv.name, obj.tys[idx]))
-  else { st = stEmit(st, "; ERROR: 投影对象不是组合（" + obj.tag + "）"), v = emptyV }
+  else if (obj.tag == "hval") emitDynProj(st, obj, key)
+  // eval 全函数语义：非组合投影得 {}（Int/String 等无键可投）
+  else { st = st, v = emptyV }
 
 // ---- 入口与组装 ----
 
-compile = (src, entry) =>
-  let { prog = parse(tokenize(src)) } in
-  let { st1 = st0 <| { lazy = prog.decls } } in
+runCompile = (st, prog, ent) =>
+  let { st1 = st <| { lazy = prog.decls } } in
   // 根环境内建：import（神谕入口）、str/code 纯内建、Array 组合；范畴名在 v0 不参与求值
   let { st2 = envDefine(st1, 0, "import", nativeV("import", {})) } in
   let { stA = envDefine(st2, 0, "str", nativeV("str", {})) } in
@@ -1511,10 +1915,16 @@ compile = (src, entry) =>
         { key = "map", value = nativeV("arrMap", {}) },
         { key = "filter", value = nativeV("arrFilter", {}) },
         { key = "fold", value = nativeV("arrFold", {}) }])) } in
-  let { r = lookupLazy(stC, entry) } in
-  assemble(r.st)
+  let { r = lookupLazy(stC, ent) } in
+  r.st
+
+// 单遍编译（两遍实验已否决：pass2 签名漂移导致变体爆炸不收敛）。
+// preDesc/lookupPre 机制保留，默认空表不生效
+compile = (src, ent) =>
+  let { prog = parse(tokenize(src)) } in
+  assemble(runCompile(st0, prog, ent))
 
 assemble = st =>
   "; generated by hamc-ham (HAM bootstrap v0)\n\n" +
-  st.types + "\n" + st.decls + "\n" + st.globals + "\n" + balJoin(st.funcs) +
+  st.types + "\n" + st.decls + "\n" + harvest(st.globalsA, st.globalsP) + "\n" + balJoin(st.funcs) +
   "define i32 @main() {\nentry:\n" + harvest(st.out, st.outP) + "  ret i32 0\n}\n"
