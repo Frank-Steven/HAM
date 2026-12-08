@@ -1,7 +1,8 @@
 // 测试主体：<- 递归函数 + 运行时输入（对齐 seed 的 fact 用例）
 
 { os } = import("os")
-src = "fact <- (n: Int) -> Int => if (n <= 1) 1 else n * fact(n - 1)\n{ os } = import(\"os\")\nos = os.inputInt\nmain = os.output(fact(os.value))\n"
+rt = os.readFile("runtime.ham").value
+src = rt + "fact <- (n: Int) -> Int => if (n <= 1) 1 else n * fact(n - 1)\n{ os } = import(\"os\")\nos = os.inputInt\nmain = os.output(fact(os.value))\n"
 ir = compile(src, "main")
 ok = Array.length(ir) > 100
 main = os.writeFile("/tmp/ham_boot_emit_fact.ll", ir)

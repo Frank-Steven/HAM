@@ -1,7 +1,8 @@
 // 测试主体：惰性数组元素——os.inputInt 表达式包成 thunk，force 路径求值并记忆化
 
 { os } = import("os")
-src = "{ os } = import(\"os\")\narr = [os.inputInt.value, 100]\nmain = os.output(arr[0] + arr[1])\n"
+rt = os.readFile("runtime.ham").value
+src = rt + "{ os } = import(\"os\")\narr = [os.inputInt.value, 100]\nmain = os.output(arr[0] + arr[1])\n"
 ir = compile(src, "main")
 ok = Array.length(ir) > 100
 main = os.writeFile("/tmp/ham_boot_emit_thunk.ll", ir)

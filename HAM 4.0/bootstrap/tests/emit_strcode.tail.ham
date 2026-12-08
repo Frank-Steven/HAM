@@ -1,7 +1,8 @@
 // 测试主体：str/code 内建——ham_int_to_str、code 编译期求值、ham_double_to_str
 
 { os } = import("os")
-src = "{ os } = import(\"os\")\nmain = os.output(\"n=\" + str(6 * 7) + \", c=\" + str(code('a')) + \", pi~\" + str(0.5))\n"
+rt = os.readFile("runtime.ham").value
+src = rt + "{ os } = import(\"os\")\nmain = os.output(\"n=\" + str(6 * 7) + \", c=\" + str(code('a')) + \", pi~\" + str(0.5))\n"
 ir = compile(src, "main")
 ok = Array.length(ir) > 100
 main = os.writeFile("/tmp/ham_boot_emit_strcode.ll", ir)

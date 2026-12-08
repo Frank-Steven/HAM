@@ -1,12 +1,15 @@
 // driver.ham —— fixpoint 驱动：readFile → compile → writeFile
 // 与 lexer.ham / parser.ham / emit.ham 拼接后：
 //   1) seed --eval 冒烟：直接求值 main，写出 /tmp/hamc1_out.ll
-//   2) hamc₁ 组装：compile(全部拼接源码, "main") 得 IR，clang 链接 runtime.c 得 hamc₁
+//   2) hamc₁ 组装：compile(全部拼接源码, "main") 得 IR，clang 直接链接 libc 得 hamc₁
+//      （无 runtime.c 垫片：全部 ham_* 调用已翻转 runtime.ham 的 HAM 实现）
 //      运行 hamc₁ 即执行本驱动：读 /tmp/hamc1_input.ham，写 /tmp/hamc1_out.ll
-// 无 argv 神谕，路径硬编码（0x02 自举子集：最小神谕集）
+// 编译任何源码前都前置 runtime.ham（HAM 实现的运行时），使翻转调用点在
+// env 0 命中 rt* 实现；无 argv 神谕，路径硬编码（0x02 自举子集：最小神谕集）
 
 { os } = import("os")
 
 src = os.readFile("/tmp/hamc1_input.ham").value
+rt = os.readFile("runtime.ham").value
 
-main = os.writeFile("/tmp/hamc1_out.ll", compile(src, "main"))
+main = os.writeFile("/tmp/hamc1_out.ll", compile(rt + src, "main"))

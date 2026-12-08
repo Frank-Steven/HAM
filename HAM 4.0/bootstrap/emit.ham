@@ -8,8 +8,9 @@
 // - 字符串转义只处理 " \ \n \t（假定 ASCII 可打印输入）
 // - 范畴值（is/as/范畴字面量求值）、条件范畴暂不支持（产出注释行）
 // - HAM 无异常，不支持的构造输出 "; ERROR ..." 注释并产生 {} 值
-// - boxed 运行时（0x04）：字符串/数组走 HamString/HamArray + runtime.c shim，
-//   组合运行时槽位、thunk 暂不支持（产出注释行）
+// - boxed 运行时（0x04）：字符串/数组/组合/thunk 走 HamValue 表示层，
+//   调用点经 rtLookup 翻转 runtime.ham 的 HAM 实现（无 C 垫片）；
+//   env 0 未加载 runtime.ham 时保留 legacy shim declare 回退（无法链接，属预期）
 
 // ---- 编译期值（tag 区分）----
 // opnd: { tag="opnd", text, ty }  ty ∈ i64/double/i1/i8/ptr；常量文本或 %N
@@ -134,7 +135,8 @@ needRand = st =>
   if (st.hasRand) st
   else (st <| { hasRand = true, decls = st.decls + "declare i32 @rand()\n" })
 
-// boxed 运行时：类型定义与 runtime.c shim 声明（一次性全部登记）
+// boxed 运行时：类型定义与 legacy shim 声明（一次性全部登记；
+// 翻转路径下 shim 不被调用，declare 为无害死声明）
 needHcTypes = st =>
   if (st.hasTypes) st
   else (st <| { hasTypes = true,
@@ -1624,8 +1626,9 @@ callNative = (st, f, args) =>
     let { tok = uI64(st, args[0], "close") } in
     let { fd = uI64(tok.st, args[1], "close") } in
     let { f32 = stEmitVal(needLibc(fd.st), "trunc i64 " + fd.text + " to i32") } in
-    let { st2 = stEmit(f32.st, "call i32 @close(i32 " + f32.name + ")") } in
-    uBump(st2, tok.text)
+    // 结果经 stEmitVal 占槽再丢弃：无名非 void call 不写 %N 会被 LLVM 自动编号，打乱计数
+    let { r = stEmitVal(f32.st, "call i32 @close(i32 " + f32.name + ")") } in
+    uBump(r.st, tok.text)
   else if (f.name == "uLseek")
     let { fd = uI64(st, args[0], "lseek") } in
     let { off = uI64(fd.st, args[1], "lseek") } in

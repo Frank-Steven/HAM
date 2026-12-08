@@ -2,7 +2,8 @@
 // 编译产物写到 /tmp/ham_boot_hello.ll，由 test.sh 用 clang 链接运行验证
 
 { os } = import("os")
-src = "{ os } = import(\"os\")\nmain = os.output(\"hello, HAM!\")\n"
+rt = os.readFile("runtime.ham").value
+src = rt + "{ os } = import(\"os\")\nmain = os.output(\"hello, HAM!\")\n"
 ir = compile(src, "main")
 ok = Array.length(ir) > 100
 main = os.writeFile("/tmp/ham_boot_emit_hello.ll", ir)

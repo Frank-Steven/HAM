@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # fixpoint 流水线：hamc₁ 组装与对拍
 #   阶段A（外部完成）：seed --eval 运行 driver，自编译 → /tmp/hamc1_out.ll
-#   阶段B：clang 链接 runtime.c 得 hamc₁（build/hamc1）
+#   阶段B：clang 链接 libc 得 hamc₁（build/hamc1）——无 runtime.c 垫片，
+#           全部 ham_* 调用翻转 runtime.ham 的 HAM 实现（driver 编译前前置）
 #   阶段C：hamc₁ 编译小程序，与 seed --emit 的输出对拍
 #   阶段D：hamc₁ 编译自身源码 → /tmp/hamc2_out.ll，与 hamc₁ 的产出对拍（fixpoint）
 # 用法: fixpoint.sh [hamc 路径]（默认 ../HAM compiler/build/hamc）
@@ -38,7 +39,7 @@ case "$(uname -s)" in
   Darwin) STACKFLAG="-Wl,-stack_size,0x20000000" ;;
   *)      STACKFLAG="-Wl,-zstack-size=536870912" ;;
 esac
-err=$(clang -Wno-override-module $STACKFLAG /tmp/hamc1_out.ll runtime.c -o build/hamc1 2>&1)
+err=$(clang -Wno-override-module $STACKFLAG /tmp/hamc1_out.ll -o build/hamc1 2>&1)
 if [ $? -ne 0 ]; then
   echo "FAIL: hamc₁ 链接失败"
   echo "$err"
@@ -69,7 +70,16 @@ cat > /tmp/hamc1_input.ham <<'EOF'
 main = os.output("hello from hamc1")
 EOF
 ./build/hamc1
-"$HAMC" /tmp/hamc1_input.ham --emit=/tmp/hamc1_ref.ll
+# 参照物与 hamc₁ 走同一条翻转路径：seed --eval 运行 emit.ham 的 compile(rt+src)。
+# （seed 自身 --emit 的 C++ codegen 走 legacy shim 路径，与翻转产物不可文本对拍）
+cat > /tmp/hamc1_ref_tail.ham <<'EOF'
+{ os } = import("os")
+rt = os.readFile("runtime.ham").value
+src = rt + "{ os } = import(\"os\")\nmain = os.output(\"hello from hamc1\")\n"
+main = os.writeFile("/tmp/hamc1_ref.ll", compile(src, "main"))
+EOF
+cat lexer.ham parser.ham emit.ham /tmp/hamc1_ref_tail.ham > /tmp/hamc1_ref_gen.ham
+"$HAMC" /tmp/hamc1_ref_gen.ham --eval > /dev/null 2>&1
 if ! diff -q <(norm_ir /tmp/hamc1_ref.ll) <(norm_ir /tmp/hamc1_out.ll) > /dev/null; then
   echo "FAIL: hamc₁ 小程序输出与 seed --emit 不一致"
   diff <(norm_ir /tmp/hamc1_ref.ll) <(norm_ir /tmp/hamc1_out.ll) | head -20

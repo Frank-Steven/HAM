@@ -1,7 +1,8 @@
 // 测试主体：高阶数组内建——闭包 boxed 编译、捕获环境物化（scale 捕获）、谓词过滤、累加折叠
 
 { os } = import("os")
-src = "{ os } = import(\"os\")\nn = os.inputInt\nscale = n.value\narr = [1, 2, 3, 4]\ndbl = Array.map(arr, x => x * scale)\nevens = Array.filter(arr, x => x % 2 == 0)\nsum = Array.fold(dbl, 0, (acc, v) => acc + v)\nmain = os.output(sum + Array.length(evens))\n"
+rt = os.readFile("runtime.ham").value
+src = rt + "{ os } = import(\"os\")\nn = os.inputInt\nscale = n.value\narr = [1, 2, 3, 4]\ndbl = Array.map(arr, x => x * scale)\nevens = Array.filter(arr, x => x % 2 == 0)\nsum = Array.fold(dbl, 0, (acc, v) => acc + v)\nmain = os.output(sum + Array.length(evens))\n"
 ir = compile(src, "main")
 ok = Array.length(ir) > 100
 main = os.writeFile("/tmp/ham_boot_emit_mapfold.ll", ir)
