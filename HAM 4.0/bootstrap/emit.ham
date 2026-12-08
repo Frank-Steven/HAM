@@ -475,6 +475,12 @@ rtCallUnboxPtr = (st, fnv, boxedArgs) =>
   let { q = stEmitVal(p.st, "inttoptr i64 " + p.name + " to ptr") } in
   { st = q.st, v = q.name }
 
+// 装箱进/出的 runtime.ham 调用（结果保持 hval，不做拆箱假设）
+rtCallBoxed = (st, fnv, boxedArgs) =>
+  let { c = callValue(st, fnv, Array.map(boxedArgs, b => hvalV(b.text))) } in
+  let { bx = box(c.st, c.v) } in
+  { st = bx.st, v = hvalV(bx.text) }
+
 // HamArray 分配翻转：env 0 有 rtArrayNew（runtime.ham）走统一 ABI，否则 legacy shim
 emitArrayNew = (st, n) =>
   let { f = rtLookup(st, "rtArrayNew") } in
@@ -864,8 +870,15 @@ buildThunk = (st, fnName, caps) =>
   let { sl = stEmitVal(sp.st, "load ptr, ptr " + sp.name) } in
   let { vals = Array.map(caps, c => c.value) } in
   let { filled = fillSlots(sl.st, vals, sl.name, 0, "?") } in
-  let { t = stEmitVal(filled.st, "call ptr @ham_thunk_new(ptr @" + fnName + ", ptr " + n.v + ")") } in
-  { st = t.st, text = t.name }
+  let { f = rtLookup(filled.st, "rtThunkNew") } in
+  let { t = if (f.ok)
+        let { bf = boxLit(f.st, 1, "ptrtoint (ptr @" + fnName + " to i64)") } in
+        let { be = boxPtr(bf.st, n.v, 1) } in
+        rtCallUnboxPtr(be.st, f.v, [bf, be])
+      else
+        let { c = stEmitVal(f.st, "call ptr @ham_thunk_new(ptr @" + fnName + ", ptr " + n.v + ")") } in
+        { st = c.st, v = c.name } } in
+  { st = t.st, text = t.v }
 
 // 槽位源：常量立即装箱；其余表达式合成 thunk 闭包（编译期不展开，运行时 force）
 lazySlotSrc = (st, envId, node) =>
@@ -1101,7 +1114,10 @@ unsafeToken = () => combV([
   { key = "memcmp", value = nativeV("uMemcmp", {}) },
   { key = "write", value = nativeV("uWrite", {}) },
   { key = "read", value = nativeV("uRead", {}) },
-  { key = "exit", value = nativeV("uExit", {}) }])
+  { key = "exit", value = nativeV("uExit", {}) },
+  { key = "icall1", value = nativeV("uIcall1", {}) },
+  { key = "icall2", value = nativeV("uIcall2", {}) },
+  { key = "icall3", value = nativeV("uIcall3", {}) }])
 
 // Unsafe 参数约定：Int（i64 操作数）
 uI64 = (st, v, who) =>
@@ -1369,6 +1385,34 @@ callNative = (st, f, args) =>
     let { c32 = stEmitVal(needLibc(c.st), "trunc i64 " + c.text + " to i32") } in
     let { st2 = stEmit(c32.st, "call void @exit(i32 " + c32.name + ")") } in
     { st = st2, v = emptyV }
+  // 间接调用：fn/env 为 Int 形态指针（ptrtoint），对应 HamFn0/HamFn1/HamFn2 约定
+  else if (f.name == "uIcall1")
+    let { fn = uI64(needHcTypes(st), args[0], "icall1") } in
+    let { ep = uI64(fn.st, args[1], "icall1") } in
+    let { fp = stEmitVal(ep.st, "inttoptr i64 " + fn.text + " to ptr") } in
+    let { pp = stEmitVal(fp.st, "inttoptr i64 " + ep.text + " to ptr") } in
+    let { r = stEmitVal(pp.st, "call %HamValue " + fp.name + "(ptr " + pp.name + ")") } in
+    { st = r.st, v = hvalV(r.name) }
+  else if (f.name == "uIcall2")
+    let { fn = uI64(needHcTypes(st), args[0], "icall2") } in
+    let { ep = uI64(fn.st, args[1], "icall2") } in
+    let { a = uRaw(ep.st, args[2], "icall2") } in
+    let { fp = stEmitVal(a.st, "inttoptr i64 " + fn.text + " to ptr") } in
+    let { pp = stEmitVal(fp.st, "inttoptr i64 " + ep.text + " to ptr") } in
+    let { r = stEmitVal(pp.st, "call %HamValue " + fp.name +
+              "(ptr " + pp.name + ", %HamValue " + a.text + ")") } in
+    { st = r.st, v = hvalV(r.name) }
+  else if (f.name == "uIcall3")
+    let { fn = uI64(needHcTypes(st), args[0], "icall3") } in
+    let { ep = uI64(fn.st, args[1], "icall3") } in
+    let { a = uRaw(ep.st, args[2], "icall3") } in
+    let { b = uRaw(a.st, args[3], "icall3") } in
+    let { fp = stEmitVal(b.st, "inttoptr i64 " + fn.text + " to ptr") } in
+    let { pp = stEmitVal(fp.st, "inttoptr i64 " + ep.text + " to ptr") } in
+    let { r = stEmitVal(pp.st, "call %HamValue " + fp.name +
+              "(ptr " + pp.name + ", %HamValue " + a.text +
+              ", %HamValue " + b.text + ")") } in
+    { st = r.st, v = hvalV(r.name) }
   else { st = stEmit(st, "; ERROR: 未知神谕 " + f.name), v = emptyV }
 
 // ---- 函数调用 ----
@@ -1770,18 +1814,33 @@ arrHOF = (st, args, conv) =>
     let { cc = compileClosureFn(needRuntime(st), fn, conv, "", accTy) } in
     let { cl = buildClosure(cc.st, cc.name, cc.caps) } in
     let { ba = box(cl.st, args[0]) } in
+    let { bc = boxPtr(ba.st, cl.text, 8) } in
     (if (conv == "map")
-       let { r = stEmitVal(ba.st, "call ptr @ham_dyn_map(%HamValue " + ba.text + ", ptr " + cl.text + ")") } in
-       { st = r.st, v = harrV(r.name, "", cc.elemOut) }
+       let { f = rtLookup(bc.st, "rtDynMap") } in
+       if (f.ok)
+         let { q = rtCallUnboxPtr(f.st, f.v, [ba, bc]) } in
+         { st = q.st, v = harrV(q.v, "", cc.elemOut) }
+       else
+         let { r = stEmitVal(f.st, "call ptr @ham_dyn_map(%HamValue " + ba.text + ", ptr " + cl.text + ")") } in
+         { st = r.st, v = harrV(r.name, "", cc.elemOut) }
      else if (conv == "filter")
-       let { r = stEmitVal(ba.st, "call ptr @ham_dyn_filter(%HamValue " + ba.text + ", ptr " + cl.text + ")") } in
-       { st = r.st, v = harrV(r.name, "", "") }
+       let { f = rtLookup(bc.st, "rtDynFilter") } in
+       if (f.ok)
+         let { q = rtCallUnboxPtr(f.st, f.v, [ba, bc]) } in
+         { st = q.st, v = harrV(q.v, "", "") }
+       else
+         let { r = stEmitVal(f.st, "call ptr @ham_dyn_filter(%HamValue " + ba.text + ", ptr " + cl.text + ")") } in
+         { st = r.st, v = harrV(r.name, "", "") }
      else
-       let { ib = box(ba.st, args[1]) } in
-       let { r = stEmitVal(ib.st, "call %HamValue @ham_dyn_fold(%HamValue " + ba.text +
-             ", %HamValue " + ib.text + ", ptr " + cl.text + ")") } in
-       // fold 结果保持装箱：运行时可因定义域外元素归约为 {}，按 accTy 拆箱会撒谎
-       { st = r.st, v = hvalV(r.name) })
+       let { ib = box(bc.st, args[1]) } in
+       let { f = rtLookup(ib.st, "rtDynFold") } in
+       if (f.ok)
+         rtCallBoxed(f.st, f.v, [ba, ib, bc])
+       else
+         let { r = stEmitVal(f.st, "call %HamValue @ham_dyn_fold(%HamValue " + ba.text +
+               ", %HamValue " + ib.text + ", ptr " + cl.text + ")") } in
+         // fold 结果保持装箱：运行时可因定义域外元素归约为 {}，按 accTy 拆箱会撒谎
+         { st = r.st, v = hvalV(r.name) })
   else if ((args[0].tag != "harr") || (args[Array.length(args) - 1].tag != "clos"))
     // eval 全函数语义：Array.map/filter/fold 作用于非数组得 {}
     { st = st, v = emptyV }
@@ -1800,18 +1859,36 @@ arrHOF = (st, args, conv) =>
        finishHOF(cl.st, args[0], args, conv, cl.text, cc.elemOut, accTy))
 
 finishHOF = (st, arr, args, conv, clo, elemOut, accTy) =>
+  let { bc = boxPtr(st, clo, 8) } in
   if (conv == "map")
-    let { r = stEmitVal(st, "call ptr @ham_array_map(ptr " + arr.ptr + ", ptr " + clo + ")") } in
-    { st = r.st, v = harrV(r.name, "", elemOut) }
+    let { f = rtLookup(bc.st, "rtArrayMap") } in
+    if (f.ok)
+      let { ba = boxPtr(f.st, arr.ptr, 6) } in
+      let { q = rtCallUnboxPtr(ba.st, f.v, [ba, bc]) } in
+      { st = q.st, v = harrV(q.v, "", elemOut) }
+    else
+      let { r = stEmitVal(f.st, "call ptr @ham_array_map(ptr " + arr.ptr + ", ptr " + clo + ")") } in
+      { st = r.st, v = harrV(r.name, "", elemOut) }
   else if (conv == "filter")
-    let { r = stEmitVal(st, "call ptr @ham_array_filter(ptr " + arr.ptr + ", ptr " + clo + ")") } in
-    { st = r.st, v = harrV(r.name, "", arr.elem) }
+    let { f = rtLookup(bc.st, "rtArrayFilter") } in
+    if (f.ok)
+      let { ba = boxPtr(f.st, arr.ptr, 6) } in
+      let { q = rtCallUnboxPtr(ba.st, f.v, [ba, bc]) } in
+      { st = q.st, v = harrV(q.v, "", arr.elem) }
+    else
+      let { r = stEmitVal(f.st, "call ptr @ham_array_filter(ptr " + arr.ptr + ", ptr " + clo + ")") } in
+      { st = r.st, v = harrV(r.name, "", arr.elem) }
   else
-    let { ib = box(st, args[1]) } in
-    let { r = stEmitVal(ib.st, "call %HamValue @ham_array_fold(ptr " + arr.ptr +
-          ", %HamValue " + ib.text + ", ptr " + clo + ")") } in
-    // 同上：fold 结果保持装箱（{} 传播安全）
-    { st = r.st, v = hvalV(r.name) }
+    let { ib = box(bc.st, args[1]) } in
+    let { f = rtLookup(ib.st, "rtArrayFold") } in
+    if (f.ok)
+      let { ba = boxPtr(f.st, arr.ptr, 6) } in
+      rtCallBoxed(ba.st, f.v, [ba, ib, bc])
+    else
+      let { r = stEmitVal(f.st, "call %HamValue @ham_array_fold(ptr " + arr.ptr +
+            ", %HamValue " + ib.text + ", ptr " + clo + ")") } in
+      // 同上：fold 结果保持装箱（{} 传播安全）
+      { st = r.st, v = hvalV(r.name) }
 
 callValue = (st, fn, args) =>
   if (fn.tag == "empty") { st = st, v = emptyV }

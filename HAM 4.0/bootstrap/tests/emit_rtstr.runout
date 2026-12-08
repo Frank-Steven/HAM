@@ -4,4 +4,7 @@ len=3
 lazy=3
 comb=9
 map=3
+hof=60
+filt=2
+dyn=6
 c:A

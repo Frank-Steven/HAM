@@ -121,6 +121,7 @@ envDefine = <function>
 findItem = <function>
 rtLookup = <function>
 rtCallUnboxPtr = <function>
+rtCallBoxed = <function>
 emitArrayNew = <function>
 emitCombNewk = <function>
 emitRtToStr = <function>
@@ -376,6 +377,130 @@ rtIntToStr <- (xb) =>
   let { t4 = rtNegDigits(t3, bytes, m, len - 1) } in
   let { t5 = u.store8(t4, bytes + len, 0) } in
   u.mkT(t5, 5, hs)
+
+// 内存槽位整枚读写 HamValue（tag i32 @0，payload i64 @8）
+rtLoadHv <- (addr) => u.mk(u.load32(addr), u.load(addr + 8))
+
+rtStoreHv <- (tok: Int, addr: Int, v) -> Int =>
+  let { t1 = u.store32(tok, addr, u.tag(v)) } in
+  u.store(t1, addr + 8, u.payload(v))
+
+// rtThunkNew(fb, eb)：装箱 Int 函数/环境指针 → 装箱 HamThunk（tag 9，state=0）
+rtThunkNew <- (fb, eb) =>
+  let { fn = u.payload(fb) } in
+  let { env = u.payload(eb) } in
+  let { th = u.malloc(40) } in
+  let { t1 = u.store(u.begin, th, fn) } in
+  let { t2 = u.store(t1, th + 8, env) } in
+  let { t3 = u.store32(t2, th + 16, 0) } in
+  let { t4 = u.store(t3, th + 24, 0) } in
+  let { t5 = u.store32(t4, th + 32, 0) } in
+  u.mkT(t5, 9, th)
+
+// rtForce(v)：统一 force 入口——thunk 求值并记忆化（state 0→1→2），
+// 自引用（state 1）按 ham_trap 语义终止；其余值原样返回
+rtForce <- (v) =>
+  if (u.tag(v) != 9) v
+  else
+    let { th = u.payload(v) } in
+    let { state = u.load32(th + 32) } in
+    if (state == 2) rtLoadHv(th + 16)
+    else if (state == 1) u.exit(1)
+    else
+      let { t0 = u.store32(u.begin, th + 32, 1) } in
+      let { fn = u.load(th) } in
+      let { env = u.load(th + 8) } in
+      let { r = u.icall1(fn, env) } in
+      let { t1 = rtStoreHv(t0, th + 16, r) } in
+      let { t2 = u.store32(t1, th + 32, 2) } in
+      u.mkT(t2, u.tag(r), u.payload(r))
+
+// rtArrayMap(ab, cb)：装箱数组 + 装箱闭包 → 装箱新数组（元素先 force，结果不 force）
+rtArrayMap <- (ab, cb) =>
+  let { a = u.payload(ab) } in
+  let { c = u.payload(cb) } in
+  let { len = u.load(a) } in
+  let { slots = u.load(a + 8) } in
+  let { fn = u.load(c) } in
+  let { env = u.load(c + 8) } in
+  let { ra = u.malloc(16) } in
+  let { rslots = u.malloc((if (len > 0) len else 1) * 16) } in
+  let { t1 = u.store(u.begin, ra, len) } in
+  let { t2 = u.store(t1, ra + 8, rslots) } in
+  let { t3 = rtMapLoop(t2, rslots, slots, fn, env, 0, len) } in
+  u.mkT(t3, 6, ra)
+
+rtMapLoop <- (tok: Int, dst: Int, src: Int, fn: Int, env: Int, i: Int, len: Int) -> Int =>
+  if (i >= len) tok
+  else
+    let { elem = rtForce(rtLoadHv(src + i * 16)) } in
+    let { r = u.icall2(fn, env, elem) } in
+    let { t1 = rtStoreHv(tok, dst + i * 16, r) } in
+    rtMapLoop(t1, dst, src, fn, env, i + 1, len)
+
+// rtArrayFilter(ab, cb)：谓词 Bool payload 非 0 保留；收缩 len（计数走堆单元格，
+// 避免 token+计数双返回）
+rtArrayFilter <- (ab, cb) =>
+  let { a = u.payload(ab) } in
+  let { c = u.payload(cb) } in
+  let { len = u.load(a) } in
+  let { slots = u.load(a + 8) } in
+  let { fn = u.load(c) } in
+  let { env = u.load(c + 8) } in
+  let { ra = u.malloc(16) } in
+  let { rslots = u.malloc((if (len > 0) len else 1) * 16) } in
+  let { cell = u.malloc(16) } in
+  let { t0 = u.store(u.begin, cell, 0) } in
+  let { t3 = rtFilterLoop(t0, cell, rslots, slots, fn, env, 0, len) } in
+  let { n = u.load(cell) } in
+  let { t1 = u.store(t3, ra, n) } in
+  let { t2 = u.store(t1, ra + 8, rslots) } in
+  u.mkT(t2, 6, ra)
+
+rtFilterLoop <- (tok: Int, cell: Int, dst: Int, src: Int,
+                 fn: Int, env: Int, i: Int, len: Int) -> Int =>
+  if (i >= len) tok
+  else
+    let { elem = rtForce(rtLoadHv(src + i * 16)) } in
+    let { p = u.icall2(fn, env, elem) } in
+    let { n = u.load(cell) } in
+    let { keep = (u.tag(p) == 4) && (u.payload(p) != 0) } in
+    let { t1 = if (keep) rtStoreHv(tok, dst + n * 16, elem) else tok } in
+    let { t2 = if (keep) u.store(t1, cell, n + 1) else t1 } in
+    rtFilterLoop(t2, cell, dst, src, fn, env, i + 1, len)
+
+// rtArrayFold(ab, ib, cb)：累加器逐元素迭代（元素先 force），返回装箱结果
+rtArrayFold <- (ab, ib, cb) =>
+  let { a = u.payload(ab) } in
+  let { c = u.payload(cb) } in
+  let { len = u.load(a) } in
+  let { slots = u.load(a + 8) } in
+  let { fn = u.load(c) } in
+  let { env = u.load(c + 8) } in
+  rtFoldLoop(ib, slots, fn, env, 0, len)
+
+rtFoldLoop <- (acc, src: Int, fn: Int, env: Int, i: Int, len: Int) =>
+  if (i >= len) acc
+  else
+    let { elem = rtForce(rtLoadHv(src + i * 16)) } in
+    let { acc2 = u.icall3(fn, env, acc, elem) } in
+    rtFoldLoop(acc2, src, fn, env, i + 1, len)
+
+// 动态入口：装箱值 force 后验 tag 6，不符按 ham_trap 语义终止
+rtDynMap <- (hb, cb) =>
+  let { h = rtForce(hb) } in
+  if (u.tag(h) != 6) u.exit(1)
+  else rtArrayMap(h, cb)
+
+rtDynFilter <- (hb, cb) =>
+  let { h = rtForce(hb) } in
+  if (u.tag(h) != 6) u.exit(1)
+  else rtArrayFilter(h, cb)
+
+rtDynFold <- (hb, ib, cb) =>
+  let { h = rtForce(hb) } in
+  if (u.tag(h) != 6) u.exit(1)
+  else rtArrayFold(h, ib, cb)
 "
 src = "// runtime.ham —— HAM 实现的运行时（无垫片计划的主体）
 // 受限风格：仅 Int/Bool/装箱值 + Unsafe 內建 + 递归；禁用会下调到运行时的
@@ -509,9 +634,133 @@ rtIntToStr <- (xb) =>
   let { t4 = rtNegDigits(t3, bytes, m, len - 1) } in
   let { t5 = u.store8(t4, bytes + len, 0) } in
   u.mkT(t5, 5, hs)
+
+// 内存槽位整枚读写 HamValue（tag i32 @0，payload i64 @8）
+rtLoadHv <- (addr) => u.mk(u.load32(addr), u.load(addr + 8))
+
+rtStoreHv <- (tok: Int, addr: Int, v) -> Int =>
+  let { t1 = u.store32(tok, addr, u.tag(v)) } in
+  u.store(t1, addr + 8, u.payload(v))
+
+// rtThunkNew(fb, eb)：装箱 Int 函数/环境指针 → 装箱 HamThunk（tag 9，state=0）
+rtThunkNew <- (fb, eb) =>
+  let { fn = u.payload(fb) } in
+  let { env = u.payload(eb) } in
+  let { th = u.malloc(40) } in
+  let { t1 = u.store(u.begin, th, fn) } in
+  let { t2 = u.store(t1, th + 8, env) } in
+  let { t3 = u.store32(t2, th + 16, 0) } in
+  let { t4 = u.store(t3, th + 24, 0) } in
+  let { t5 = u.store32(t4, th + 32, 0) } in
+  u.mkT(t5, 9, th)
+
+// rtForce(v)：统一 force 入口——thunk 求值并记忆化（state 0→1→2），
+// 自引用（state 1）按 ham_trap 语义终止；其余值原样返回
+rtForce <- (v) =>
+  if (u.tag(v) != 9) v
+  else
+    let { th = u.payload(v) } in
+    let { state = u.load32(th + 32) } in
+    if (state == 2) rtLoadHv(th + 16)
+    else if (state == 1) u.exit(1)
+    else
+      let { t0 = u.store32(u.begin, th + 32, 1) } in
+      let { fn = u.load(th) } in
+      let { env = u.load(th + 8) } in
+      let { r = u.icall1(fn, env) } in
+      let { t1 = rtStoreHv(t0, th + 16, r) } in
+      let { t2 = u.store32(t1, th + 32, 2) } in
+      u.mkT(t2, u.tag(r), u.payload(r))
+
+// rtArrayMap(ab, cb)：装箱数组 + 装箱闭包 → 装箱新数组（元素先 force，结果不 force）
+rtArrayMap <- (ab, cb) =>
+  let { a = u.payload(ab) } in
+  let { c = u.payload(cb) } in
+  let { len = u.load(a) } in
+  let { slots = u.load(a + 8) } in
+  let { fn = u.load(c) } in
+  let { env = u.load(c + 8) } in
+  let { ra = u.malloc(16) } in
+  let { rslots = u.malloc((if (len > 0) len else 1) * 16) } in
+  let { t1 = u.store(u.begin, ra, len) } in
+  let { t2 = u.store(t1, ra + 8, rslots) } in
+  let { t3 = rtMapLoop(t2, rslots, slots, fn, env, 0, len) } in
+  u.mkT(t3, 6, ra)
+
+rtMapLoop <- (tok: Int, dst: Int, src: Int, fn: Int, env: Int, i: Int, len: Int) -> Int =>
+  if (i >= len) tok
+  else
+    let { elem = rtForce(rtLoadHv(src + i * 16)) } in
+    let { r = u.icall2(fn, env, elem) } in
+    let { t1 = rtStoreHv(tok, dst + i * 16, r) } in
+    rtMapLoop(t1, dst, src, fn, env, i + 1, len)
+
+// rtArrayFilter(ab, cb)：谓词 Bool payload 非 0 保留；收缩 len（计数走堆单元格，
+// 避免 token+计数双返回）
+rtArrayFilter <- (ab, cb) =>
+  let { a = u.payload(ab) } in
+  let { c = u.payload(cb) } in
+  let { len = u.load(a) } in
+  let { slots = u.load(a + 8) } in
+  let { fn = u.load(c) } in
+  let { env = u.load(c + 8) } in
+  let { ra = u.malloc(16) } in
+  let { rslots = u.malloc((if (len > 0) len else 1) * 16) } in
+  let { cell = u.malloc(16) } in
+  let { t0 = u.store(u.begin, cell, 0) } in
+  let { t3 = rtFilterLoop(t0, cell, rslots, slots, fn, env, 0, len) } in
+  let { n = u.load(cell) } in
+  let { t1 = u.store(t3, ra, n) } in
+  let { t2 = u.store(t1, ra + 8, rslots) } in
+  u.mkT(t2, 6, ra)
+
+rtFilterLoop <- (tok: Int, cell: Int, dst: Int, src: Int,
+                 fn: Int, env: Int, i: Int, len: Int) -> Int =>
+  if (i >= len) tok
+  else
+    let { elem = rtForce(rtLoadHv(src + i * 16)) } in
+    let { p = u.icall2(fn, env, elem) } in
+    let { n = u.load(cell) } in
+    let { keep = (u.tag(p) == 4) && (u.payload(p) != 0) } in
+    let { t1 = if (keep) rtStoreHv(tok, dst + n * 16, elem) else tok } in
+    let { t2 = if (keep) u.store(t1, cell, n + 1) else t1 } in
+    rtFilterLoop(t2, cell, dst, src, fn, env, i + 1, len)
+
+// rtArrayFold(ab, ib, cb)：累加器逐元素迭代（元素先 force），返回装箱结果
+rtArrayFold <- (ab, ib, cb) =>
+  let { a = u.payload(ab) } in
+  let { c = u.payload(cb) } in
+  let { len = u.load(a) } in
+  let { slots = u.load(a + 8) } in
+  let { fn = u.load(c) } in
+  let { env = u.load(c + 8) } in
+  rtFoldLoop(ib, slots, fn, env, 0, len)
+
+rtFoldLoop <- (acc, src: Int, fn: Int, env: Int, i: Int, len: Int) =>
+  if (i >= len) acc
+  else
+    let { elem = rtForce(rtLoadHv(src + i * 16)) } in
+    let { acc2 = u.icall3(fn, env, acc, elem) } in
+    rtFoldLoop(acc2, src, fn, env, i + 1, len)
+
+// 动态入口：装箱值 force 后验 tag 6，不符按 ham_trap 语义终止
+rtDynMap <- (hb, cb) =>
+  let { h = rtForce(hb) } in
+  if (u.tag(h) != 6) u.exit(1)
+  else rtArrayMap(h, cb)
+
+rtDynFilter <- (hb, cb) =>
+  let { h = rtForce(hb) } in
+  if (u.tag(h) != 6) u.exit(1)
+  else rtArrayFilter(h, cb)
+
+rtDynFold <- (hb, ib, cb) =>
+  let { h = rtForce(hb) } in
+  if (u.tag(h) != 6) u.exit(1)
+  else rtArrayFold(h, ib, cb)
 { os } = import("os")
 put = (c: Char) -> String => "c:" + c
 pick = p => p.x + p.y
-main = os.output("n=" + str(40 + 2) + "\n" +"neg=" + str(0 - 42) + " zero=" + str(0) + "\n" +"len=" + str(Array.length([1, 2] + [3])) + "\n" +"lazy=" + str(Array.length([1, 2, 2 + 1])) + "\n" +"comb=" + str(pick({ x = 4, y = 5 })) + "\n" +"map=" + str(Array.length(Array.map([1, 2, 3], x => x * 2))) + "\n" +put('A') + "\n")
+main = os.output("n=" + str(40 + 2) + "\n" +"neg=" + str(0 - 42) + " zero=" + str(0) + "\n" +"len=" + str(Array.length([1, 2] + [3])) + "\n" +"lazy=" + str(Array.length([1, 2, 2 + 1])) + "\n" +"comb=" + str(pick({ x = 4, y = 5 })) + "\n" +"map=" + str(Array.length(Array.map([1, 2, 3], x => x * 2))) + "\n" +"hof=" + str(Array.fold(Array.map([1 + 1, 2 + 2], x => x * 10), 0, (a, v) => a + v)) + "\n" +"filt=" + str(Array.length(Array.filter([1, 2, 3, 4], x => x % 2 == 0))) + "\n" +"dyn=" + str(Array.fold(Array.map([[1, 2, 3]][0], x => x), 0, (s, v) => s + v)) + "\n" +put('A') + "\n")
 "
 main = { output = <native>, input = <native>, inputInt = <native>, random = <native>, readFile = <native>, writeFile = <native>, value = {} }

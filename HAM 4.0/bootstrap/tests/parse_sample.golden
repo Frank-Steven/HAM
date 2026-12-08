@@ -123,6 +123,7 @@ envDefine = <function>
 findItem = <function>
 rtLookup = <function>
 rtCallUnboxPtr = <function>
+rtCallBoxed = <function>
 emitArrayNew = <function>
 emitCombNewk = <function>
 emitRtToStr = <function>

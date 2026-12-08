@@ -13,5 +13,8 @@ src = rt + "{ os } = import(\"os\")\n" +
   "\"lazy=\" + str(Array.length([1, 2, 2 + 1])) + \"\\n\" +" +
   "\"comb=\" + str(pick({ x = 4, y = 5 })) + \"\\n\" +" +
   "\"map=\" + str(Array.length(Array.map([1, 2, 3], x => x * 2))) + \"\\n\" +" +
+  "\"hof=\" + str(Array.fold(Array.map([1 + 1, 2 + 2], x => x * 10), 0, (a, v) => a + v)) + \"\\n\" +" +
+  "\"filt=\" + str(Array.length(Array.filter([1, 2, 3, 4], x => x % 2 == 0))) + \"\\n\" +" +
+  "\"dyn=\" + str(Array.fold(Array.map([[1, 2, 3]][0], x => x), 0, (s, v) => s + v)) + \"\\n\" +" +
   "put('A') + \"\\n\")\n"
 main = os.writeFile("/tmp/ham_boot_emit_rtstr.ll", compile(src, "main"))
