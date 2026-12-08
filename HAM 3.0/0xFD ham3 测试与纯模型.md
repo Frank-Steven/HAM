@@ -2,7 +2,7 @@
 
 ## 测试纯函数
 
-类型检查能挡住很多错误。`affine World(Closed)` 不会被当成 `affine World(Open)`，`Vect(3, Int)` 不会被当成 `Vect(2, Int)`。但类型检查不知道 `length` 有没有多算一个，也不知道 `atm` 有没有扣错钱。测试就是拿具体的输入和期望输出，去检查这些逻辑。
+类型检查能挡住很多错误。`affine DoorWorld(Closed)` 不会被当成 `affine DoorWorld(Open)`，`Vect(3, Int)` 不会被当成 `Vect(2, Int)`。但类型检查不知道 `length` 有没有多算一个，也不知道 `atm` 有没有扣错钱。测试就是拿具体的输入和期望输出，去检查这些逻辑。
 
 除了在 REPL 里手动测试，我们还可以把测试写在程序里。
 
@@ -77,6 +77,7 @@ doubleFailures: List(String) = concat(mapList(
 
 ```ham3
 DoorState = choice { Closed, Open }
+DoorWorld = World(DoorState)
 
 PureWorld = (s: DoorState) => { log: List(String), state: s }
 
@@ -116,7 +117,7 @@ Door = interface (W: DoorState -> Type) => {
 }
 ```
 
-`W` 是一个类型构造器，`World` 和 `PureWorld` 都可以填进去。`doorProg` 改成对 `W` 泛型：
+`W` 是一个类型构造器，`DoorWorld` 和 `PureWorld` 都可以填进去。`doorProg` 改成对 `W` 泛型：
 
 ```ham3
 doorProg: <W: DoorState -> Type | Door(W)>(affine W(Closed)) -> affine W(Closed)
@@ -144,7 +145,7 @@ check("door log",
   doorResult.log)
 ```
 
-真实程序里，`Door(World)` 由运行时提供。`doorProg` 不用改，就能在真实世界和纯模型上跑。测试和运行共用同一段状态机逻辑，不会出现“测试里一个版本，线上另一个版本”。
+真实程序里，`Door(DoorWorld)` 由运行时提供。`doorProg` 不用改，就能在真实世界和纯模型上跑。测试和运行共用同一段状态机逻辑，不会出现“测试里一个版本，线上另一个版本”。
 
 ## 测试模块
 
@@ -160,12 +161,12 @@ report =
 
 os = import("os")
 
-OSState = choice { Ready, Done }
-World: (s: OSState) -> Type
+OSState = choice { Ready, Running, Done }
+OSWorld = World(OSState)
 
-main: affine World(Ready) -> affine World(Done)
+main: affine OSWorld(Ready) -> affine OSWorld(Done)
 main = (w0) =>
-  w0 |> os.print(report(failures)) |> os.exit
+  w0 |> os.start |> os.print(report(failures)) |> os.exit
 
 export { main }
 ```

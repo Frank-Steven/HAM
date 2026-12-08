@@ -20,7 +20,7 @@ lst: List(Int) = [1, 2, 3]
 
 可以发现，`[ ... ]` 语法在 ham3 中既可以用来创建数组，也可以用来创建向量和列表，具体类型由上下文决定。`Array(3, Int)` 和 `Vect(3, Int)` 的字面量必须正好三个元素；长度不对会报错。
 
-`Array` 字面量会先构造 `Vect`，再走 `fromVect`。
+`Array` 字面量会先构造 `Vect`，再走 `Array.fromVect`。
 
 如果上下文不够，可以用 `as` 消歧：
 
@@ -39,28 +39,39 @@ lst: List(Int) = [1, 2, 3]
 对数组的操作由神谕 API 提供：
 
 ```ham3
-fromVect: <A: Type, n: Nat>(Vect(n, A)) -> Array(n, A)
-toVect: <A: Type, n: Nat>(Array(n, A)) -> Vect(n, A)
-at: <A: Type, n: Nat>(Fin(n), Array(n, A)) -> A
-modify: <A: Type, n: Nat>(Fin(n), A, Array(n, A)) -> Array(n, A)
-length: <A: Type, n: Nat>(Array(n, A)) -> Nat
+Array.fromVect: <A: Type, n: erase Nat>(Vect(n, A)) -> Array(n, A)
+Array.toVect: <A: Type, n: erase Nat>(Array(n, A)) -> Vect(n, A)
+Array.at: <A: Type, n: erase Nat>(Fin(n), Array(n, A)) -> A
+Array.modify: <A: Type, n: erase Nat>(Fin(n), A, Array(n, A)) -> Array(n, A)
+
+Array.slice: <A: Type, n: Nat>(
+  start: Fin(n), len: Nat, arr: Array(n, A)
+) -> Maybe(Array(len, A))
+
+Array.concat: <A: Type, n: Nat, m: Nat>(
+  Array(n, A), Array(m, A)
+) -> Array(plus(n, m), A)
 ```
 
-`fromVect` 把 `Vect` 变成数组，`toVect` 把数组变为 `Vect`；`at` 用 `Fin(n)` 读取元素。
+`Array` 是神谕类型，可以挂类型命名空间，所以 Array 专属的函数都写成 `Array.xxx`。`length` 这种跨类型的能力走 `Sized` 接口，不单独放一个顶层 `length`。
+
+`Array.slice` 的 `start` 用 `Fin(n)` 保证起点在界内，`len` 可能越界，所以返回 `Maybe`。`Array.concat` 的长度是 `plus(n, m)`。
+
+`Array.fromVect` 把 `Vect` 变成数组，`Array.toVect` 把数组变为 `Vect`；`Array.at` 用 `Fin(n)` 读取元素。
 
 ```ham3
 arr: Array(3, Int) = [1, 2, 3]
 
-at(1, arr) // 2
-at(3, arr) // 错误：3 不是 Fin(3) 的值
+Array.at(1, arr) // 2
+Array.at(3, arr) // 错误：3 不是 Fin(3) 的值
 
-vec: Vect(3, Int) = toVect(arr)
+vec: Vect(3, Int) = Array.toVect(arr)
 ```
 
-`modify` 用 `Fin(n)` 改一个位置，返回新数组，但不改变原数组。`length` 返回数组的长度。
+`Array.modify` 用 `Fin(n)` 改一个位置，返回新数组，但不改变原数组。`length` 由 `Sized` 接口提供，Array 的实例见标准库。
 
 ```ham3
-modify(1, 9, arr) // [1, 9, 3]
+Array.modify(1, 9, arr) // [1, 9, 3]
 length(arr) // 3
 ```
 
@@ -78,7 +89,7 @@ sized: SizedArray(Int) = { n = 3, arr = [1, 2, 3] }
 size: <A: Type>(SizedArray(A)) -> Nat = <A>(sa) => sa.n
 
 get: <A: Type>(sa: SizedArray(A), i: Fin(sa.n)) -> A
-get = <A>(sa, i) => at(i, sa.arr)
+get = <A>(sa, i) => Array.at(i, sa.arr)
 ```
 
 `size` 取长度，`get` 用 `Fin(sa.n)` 安全读取。`get` 的 `sa` 在 `i` 前面，因为 `i: Fin(sa.n)` 依赖 `sa`。
@@ -99,16 +110,16 @@ integerToFin(6, 5) // None
 integerToFin(-1, 5) // None
 ```
 
-把 `Int` 下标转换成 `Fin(n)`，再用 `at` 读取数组，就得到了 `getAt`：
+把 `Int` 下标转换成 `Fin(n)`，再用 `Array.at` 读取数组，就得到了 `Array.getAt`：
 
 ```ham3
-getAt: <A: Type>(n: Nat, i: Int, arr: Array(n, A)) -> Maybe(A)
-getAt = <A>(n, i, arr) =>
+Array.getAt: <A: Type>(n: Nat, i: Int, arr: Array(n, A)) -> Maybe(A)
+Array.getAt = <A>(n, i, arr) =>
   integerToFin(i, n) |> (
     (@None) => None
-    <| (@Some(fi)) => Some(at(fi, arr))
+    <| (@Some(fi)) => Some(Array.at(fi, arr))
   )
 
-getAt(3, 1, arr) // Some(2)
-getAt(3, 5, arr) // None
+Array.getAt(3, 1, arr) // Some(2)
+Array.getAt(3, 5, arr) // None
 ```

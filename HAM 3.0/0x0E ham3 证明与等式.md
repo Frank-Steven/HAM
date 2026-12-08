@@ -309,6 +309,22 @@ decEqNat <- (@Z, Z) => Yes(Refl)
 
 `Z` / `Z` 直接 `Yes(Refl)`。`Z` / `S(k)` 和 `S(k)` / `Z` 用 `noZS` / `noSZ`。`S(k)` / `S(j)` 先递归判定 `k` 和 `j`：`Yes(p)` 时用 `cong(S, p)` 得到 `Equal(S(k), S(j))` 的证明；`No(c)` 时用 `noSS(c)` 得到反证。
 
+## refinement
+
+refinement 是“类型 + 谓词”。比如“等于 1 的整数”可以写成：
+
+```ham3
+One: (Int) -> Type
+One = (x) => Equal(x, 1)
+
+one: { value: Int, proof: erase One(value) }
+one = { value = 1, proof = Refl }
+```
+
+`One(1)` 归一化为 `Equal(1, 1)`，`Refl` 就是 `proof`。`proof` 标 `erase`，运行时不存在。
+
+refinement 不需要单独语法：`{ value: A, proof: P(value) }` 就是依赖组合，`proof` 用 `erase`。
+
 ## 证明擦除
 
 等式的证明运行时不存在。`Refl`、`cong`、`sym`、`trans`、`rewrite` 的证明参数都标 `erase`，`Equal` 的类型索引也在运行时擦除。

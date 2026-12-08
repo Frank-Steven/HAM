@@ -300,14 +300,22 @@ integerToFin: (i: Int, n: Nat) -> Maybe(Fin(n))
 ```ham3
 Array: (Nat, Type) -> Type
 
-fromVect: <A: Type, n: erase Nat>(Vect(n, A)) -> Array(n, A)
-toVect: <A: Type, n: erase Nat>(Array(n, A)) -> Vect(n, A)
-at: <A: Type, n: erase Nat>(Fin(n), Array(n, A)) -> A
-modify: <A: Type, n: erase Nat>(Fin(n), A, Array(n, A)) -> Array(n, A)
-getAt: <A: Type>(n: erase Nat, i: Int, arr: Array(n, A)) -> Maybe(A)
+Array.fromVect: <A: Type, n: erase Nat>(Vect(n, A)) -> Array(n, A)
+Array.toVect: <A: Type, n: erase Nat>(Array(n, A)) -> Vect(n, A)
+Array.at: <A: Type, n: erase Nat>(Fin(n), Array(n, A)) -> A
+Array.modify: <A: Type, n: erase Nat>(Fin(n), A, Array(n, A)) -> Array(n, A)
+Array.getAt: <A: Type>(n: Nat, i: Int, arr: Array(n, A)) -> Maybe(A)
+
+Array.slice: <A: Type, n: Nat>(
+  start: Fin(n), len: Nat, arr: Array(n, A)
+) -> Maybe(Array(len, A))
+
+Array.concat: <A: Type, n: Nat, m: Nat>(
+  Array(n, A), Array(m, A)
+) -> Array(plus(n, m), A)
 ```
 
-`length` 见 `Sized`。
+Array 专属 API 都在 `Array` 命名空间；`length` 见 `Sized`。
 
 ```ham3
 SizedArray = (A: Type) => { n: Nat, arr: Array(n, A) }
@@ -568,9 +576,13 @@ pred: (Nat) -> Maybe(Nat)
 ## os
 
 ```ham3
-print: <S: Type, s: S>(String, affine World(s)) -> affine World(s)
-readLine: <S: Type, s: S>(affine World(s)) -> { line: String, next: affine World(s) }
-exit: <S: Type, s: S>(affine World(s)) -> affine World(Done)
+OSState = choice { Ready, Running, Done }
+OSWorld = World(OSState)
+
+start: affine OSWorld(Ready) -> affine OSWorld(Running)
+print: String -> affine OSWorld(Running) -> affine OSWorld(Running)
+readLine: affine OSWorld(Running) -> { line: String, next: affine OSWorld(Running) }
+exit: affine OSWorld(Running) -> affine OSWorld(Done)
 ```
 
 ## 并发
@@ -584,12 +596,24 @@ actorSend: <M: Type>(Actor(M), M) -> Unit
 actorStop: <M: Type>(Actor(M)) -> Unit
 actorJoin: <M: Type>(Actor(M)) -> Unit
 
+spawnIO: <S: Type, M: Type, St: Type, s: St>(
+  S,
+  (S, M, affine World(St)(s)) -> (S, affine World(St)(s)),
+  affine World(St)(s)
+) -> { actor: Actor(M), token: affine World(St)(s) }
+
+spawnWith: <S: Type, M: Type, R: Type>(
+  S,
+  (S, M, R) -> (S, R),
+  R
+) -> Actor(M)
+
 channel: <A: Type>() -> { send: Channel(A), recv: Channel(A) }
 channelSend: <A: Type>(Channel(A), A) -> Unit
 channelRecv: <A: Type>(Channel(A)) -> A
 ```
 
-这是并发计算的神谕。并发 IO 暂不提供。
+这是并发计算和并发 IO 的神谕。`spawnIO` 给子 `actor` 独立 `World(St)(s)`；`spawnWith` 把其它资源交给子 `actor`。
 
 ## 运算符
 
