@@ -146,6 +146,7 @@ isStrLit = <function>
 isStrLikeV = <function>
 litText = <function>
 emitStrConcat = <function>
+emitTrap = <function>
 stBoundsCheck = <function>
 emitCoerce = <function>
 arrLenOpnd = <function>
@@ -175,6 +176,8 @@ cmpPred = <function>
 emitCompare = <function>
 condToI1 = <function>
 emitLogic = <function>
+emitWriteBytes = <function>
+emitWriteHStr = <function>
 emitPrint = <function>
 emitPrintOpnd = <function>
 advanceToken = <function>
@@ -741,6 +744,289 @@ rtCmp <- (opb, ab, bb) =>
       let { same = if (u.payload(a) == u.payload(b)) 1 else 0 } in
       u.mk(4, if (op == 5) 1 - same else same)
   else u.mk(0, 0)
+
+// ---- 神谕与输出（无 printf/scanf：write(2)/read(2) + 自格式化）----
+
+// C 字符串长度（ham_trap 的消息是裸字节串）
+rtCStrLen <- (p: Int, n: Int) -> Int =>
+  if (u.load8(p + n) == 0) n
+  else rtCStrLen(p, n + 1)
+
+// 把装箱字符串写到 fd 1（write 结果必须并入返回值，否则被惰性丢弃）
+rtWriteStr <- (sb) =>
+  let { s = u.payload(sb) } in
+  let { n = u.write(u.begin, 1, u.load(s + 8), u.load(s)) } in
+  u.mk(0, n * 0)
+
+// ham_trap：消息（裸字节串指针装箱为 Int payload）写 fd 2 后终止
+rtTrap <- (mb) =>
+  let { msg = u.payload(mb) } in
+  let { len = rtCStrLen(msg, 0) } in
+  let { n = u.write(u.begin, 2, msg, len) } in
+  let { e = u.exit(1) } in
+  u.mk(0, n * 0)
+
+// ham_os_output：force 后按 tag 分派打印（Int/Bool 数字、Char 字符、
+// String 字节、Float 走 %f 风格），其余静默
+rtOsOutput <- (hb) =>
+  let { v = rtForce(hb) } in
+  let { t = u.tag(v) } in
+  if (t == 1) rtWriteStr(rtIntToStr(v))
+  else if (t == 2) rtWriteStr(rtDoubleToStrF(v))
+  else if (t == 3) rtWriteStr(rtCharToStr(u.mk(1, u.payload(v))))
+  else if (t == 4) rtWriteStr(rtIntToStr(u.mk(1, u.payload(v))))
+  else if (t == 5) rtWriteStr(v)
+  else u.mk(0, 0)
+
+// ham_str_of：String 直出，Char/Int/Float/Bool 转换，其余终止
+rtStrOf <- (hb) =>
+  let { v = rtForce(hb) } in
+  let { t = u.tag(v) } in
+  if (t == 5) v
+  else if (t == 3) rtCharToStr(u.mk(1, u.payload(v)))
+  else if (t == 1) rtIntToStr(v)
+  else if (t == 2) rtDoubleToStrG(v)
+  else if (t == 4) (if (u.payload(v) == 0) "false" else "true")
+  else u.exit(1)
+
+// 6 位十进制小数（前导零）：%f 小数部分
+rtPadDigits <- (tok: Int, buf: Int, x: Int, k: Int) -> Int =>
+  let { t1 = u.store8(tok, buf + k, 48 + (x % 10)) } in
+  if (k == 0) t1
+  else rtPadDigits(t1, buf, (x - (x % 10)) / 10, k - 1)
+
+rtPad6 <- (rf: Int) =>
+  let { hs = u.malloc(16) } in
+  let { bytes = u.malloc(7) } in
+  let { t1 = u.store(u.begin, hs, 6) } in
+  let { t2 = u.store(t1, hs + 8, bytes) } in
+  let { t3 = rtPadDigits(t2, bytes, rf, 5) } in
+  let { t4 = u.store8(t3, bytes + 6, 0) } in
+  u.mkT(t4, 5, hs)
+
+// %f 风格浮点格式化（6 位小数，对齐 ham_os_output/printf %f）
+rtDoubleToStrF <- (vb) =>
+  let { v = rtForce(vb) } in
+  let { isNeg = u.payload(u.folt(v, u.sitof(0))) } in
+  let { x = if (isNeg == 1) u.fsub(u.sitof(0), v) else v } in
+  let { ip = u.ftrunc(x) } in
+  let { frac = u.fsub(x, u.sitof(ip)) } in
+  let { rf0 = u.fadd(u.fmul(frac, u.sitof(1000000)),
+                     u.fdiv(u.sitof(1), u.sitof(2))) } in
+  let { rf1 = u.ftrunc(rf0) } in
+  let { carry = if (rf1 >= 1000000) 1 else 0 } in
+  let { ips = rtIntToStr(u.mk(1, ip + carry)) } in
+  let { rfs = rtPad6(if (carry == 1) 0 else rf1) } in
+  let { body = rtStrConcat(rtStrConcat(ips, rtCharToStr(u.mk(1, 46))), rfs) } in
+  if (isNeg == 1) rtStrConcat(rtCharToStr(u.mk(1, 45)), body)
+  else body
+
+// 归一化：x ∈ [1,10)，指数与尾数位模式写 cell（cell[0]=exp, cell[1]=bits）
+rtNorm <- (x, e: Int, cell: Int) -> Int =>
+  if (u.payload(u.foge(x, u.sitof(10))) != 0)
+    rtNorm(u.fdiv(x, u.sitof(10)), e + 1, cell)
+  else if (u.payload(u.folt(x, u.sitof(1))) != 0)
+    rtNorm(u.fmul(x, u.sitof(10)), e - 1, cell)
+  else
+    let { t1 = u.store(u.begin, cell, e) } in
+    u.store(t1, cell + 8, u.payload(x))
+
+// 提取 k 位有效数字（归一化尾数 m ∈ [1,10)）
+rtGDigits <- (tok: Int, buf: Int, m, i: Int, k: Int) -> Int =>
+  if (i >= k) tok
+  else
+    let { d = u.ftrunc(m) } in
+    let { m2 = u.fmul(u.fsub(m, u.sitof(d)), u.sitof(10)) } in
+    let { t1 = u.store8(tok, buf + i, 48 + d) } in
+    rtGDigits(t1, buf, m2, i + 1, k)
+
+// 从 buf[i] 向前进位（'9'→'0' 进位）；返回 1 表示溢出（999999→1e+06）
+rtGRound <- (tok: Int, buf: Int, i: Int) -> Int =>
+  let { c = u.load8(buf + i) } in
+  if (c < 57)
+    let { t1 = u.store8(tok, buf + i, c + 1) } in
+    t1 * 0
+  else
+    let { t1 = u.store8(tok, buf + i, 48) } in
+    if (i == 0) (t1 * 0) + 1
+    else rtGRound(t1, buf, i - 1) + (t1 * 0)
+
+// 末尾 '0' 回退计数（至少留 1 位）
+rtGTrim <- (buf: Int, i: Int) -> Int =>
+  if (i <= 1) i
+  else if (u.load8(buf + i - 1) == 48) rtGTrim(buf, i - 1)
+  else i
+
+// 追加 src[0..n) 到 out+pos（pos 单元格自增）
+rtAppend <- (tok: Int, out: Int, posCell: Int, src: Int, n: Int) -> Int =>
+  let { p = u.load(posCell) } in
+  let { t1 = u.memcpy(tok, out + p, src, n) } in
+  u.store(t1, posCell, p + n)
+
+// 追加 1 字节
+rtAppendByte <- (tok: Int, out: Int, posCell: Int, b: Int) -> Int =>
+  let { p = u.load(posCell) } in
+  let { t1 = u.store8(tok, out + p, b) } in
+  u.store(t1, posCell, p + 1)
+
+// 追加 k 个 '0'
+rtAppendZeros <- (tok: Int, out: Int, posCell: Int, k: Int) -> Int =>
+  if (k <= 0) tok
+  else
+    let { t1 = rtAppendByte(tok, out, posCell, 48) } in
+    rtAppendZeros(t1, out, posCell, k - 1)
+
+// 科学计数法：d[.rest]e±XX（%g 指数至少两位）
+rtGSci <- (tok: Int, out: Int, posCell: Int, dbuf: Int, n: Int, e: Int) -> Int =>
+  let { t1 = rtAppend(tok, out, posCell, dbuf, 1) } in
+  let { t2 = if (n > 1)
+        let { ta = rtAppendByte(t1, out, posCell, 46) } in
+        rtAppend(ta, out, posCell, dbuf + 1, n - 1)
+      else t1 } in
+  let { t3 = rtAppendByte(t2, out, posCell, 101) } in
+  let { t4 = rtAppendByte(t3, out, posCell, if (e < 0) 45 else 43) } in
+  let { ae = if (e < 0) 0 - e else e } in
+  let { es = rtIntToStr(u.mk(1, ae)) } in
+  let { esP = u.payload(es) } in
+  let { esLen = u.load(esP) } in
+  let { t5 = rtAppendZeros(t4, out, posCell, 2 - esLen) } in
+  rtAppend(t5, out, posCell, u.load(esP + 8), esLen)
+
+// 定点（e >= 0）：整数位补齐，剩余为小数位
+rtGFix <- (tok: Int, out: Int, posCell: Int, dbuf: Int, n: Int, e: Int, i: Int) -> Int =>
+  if (i > e)
+    if (n - 1 > e)
+      let { ta = rtAppendByte(tok, out, posCell, 46) } in
+      rtAppend(ta, out, posCell, dbuf + e + 1, n - e - 1)
+    else tok
+  else
+    let { b = if (i < n) u.load8(dbuf + i) else 48 } in
+    let { t1 = rtAppendByte(tok, out, posCell, b) } in
+    rtGFix(t1, out, posCell, dbuf, n, e, i + 1)
+
+// 小定点（-4 <= e < 0）：0.00…ddd
+rtGSmall <- (tok: Int, out: Int, posCell: Int, dbuf: Int, n: Int, e: Int) -> Int =>
+  let { t1 = rtAppendByte(tok, out, posCell, 48) } in
+  let { t2 = rtAppendByte(t1, out, posCell, 46) } in
+  let { t3 = rtAppendZeros(t2, out, posCell, (0 - e) - 1) } in
+  rtAppend(t3, out, posCell, dbuf, n)
+
+// %g 风格浮点格式化（6 位有效数字，末位四舍五入，尾随零裁剪；
+// e >= 6 或 e < -4 走科学计数法，对齐 ham_double_to_str 的 %g）
+rtDoubleToStrG <- (vb) =>
+  let { v = rtForce(vb) } in
+  if (u.payload(u.foeq(v, u.sitof(0))) != 0) rtCharToStr(u.mk(1, 48))
+  else
+    let { neg = u.payload(u.folt(v, u.sitof(0))) } in
+    let { x = if (neg == 1) u.fsub(u.sitof(0), v) else v } in
+    let { cell = u.malloc(16) } in
+    let { tn = rtNorm(x, 0, cell) } in
+    let { e0 = u.load(cell) } in
+    let { m = u.mk(2, u.load(cell + 8)) } in
+    let { dbuf = u.malloc(8) } in
+    let { td = rtGDigits(tn, dbuf, m, 0, 7) } in
+    let { ov = if (u.load8(dbuf + 6) >= 53) rtGRound(td, dbuf, 5) else td * 0 } in
+    let { e = e0 + ov } in
+    let { n = rtGTrim(dbuf, 6) } in
+    let { out = u.malloc(40) } in
+    let { posCell = u.malloc(16) } in
+    let { t0 = u.store((td * 0) + (ov * 0), posCell, 0) } in
+    let { t1 = if (neg == 1) rtAppendByte(t0, out, posCell, 45) else t0 } in
+    let { t2 = if ((e >= 6) || (e < 0 - 4)) rtGSci(t1, out, posCell, dbuf, n, e)
+               else if (e >= 0) rtGFix(t1, out, posCell, dbuf, n, e, 0)
+               else rtGSmall(t1, out, posCell, dbuf, n, e) } in
+    let { len = u.load(posCell) } in
+    let { hs = u.malloc(16) } in
+    let { t3 = u.store(t2, hs, len) } in
+    let { t4 = u.store(t3, hs + 8, out) } in
+    let { t5 = u.store8(t4, out + len, 0) } in
+    u.mkT(t5, 5, hs)
+
+// 跳过空白
+rtSkipWs <- (buf: Int, i: Int, n: Int) -> Int =>
+  if (i >= n) i
+  else
+    let { c = u.load8(buf + i) } in
+    if ((c == 32) || (c == 10) || (c == 9) || (c == 13)) rtSkipWs(buf, i + 1, n)
+    else i
+
+// 十进制数字累积
+rtDigits <- (buf: Int, i: Int, n: Int, acc: Int) -> Int =>
+  if (i >= n) acc
+  else
+    let { c = u.load8(buf + i) } in
+    if ((c < 48) || (c > 57)) acc
+    else rtDigits(buf, i + 1, n, (acc * 10) + c - 48)
+
+// scanf %lld 替代：读一整块后跳过空白、解析可选负号与数字
+rtOsInputInt <- () =>
+  let { buf = u.malloc(256) } in
+  let { n = u.read(u.begin, 0, buf, 255) } in
+  let { j = rtSkipWs(buf, 0, n) } in
+  let { neg = if ((j < n) && (u.load8(buf + j) == 45)) 1 else 0 } in
+  let { v = rtDigits(buf, j + neg, n, 0) } in
+  u.mk(1, if (neg == 1) 0 - v else v)
+
+// ham_os_input：逐字节读到换行（fgets 语义：剩余输入留给后续读取）
+rtInputLoop <- (tok: Int, buf: Int, cell: Int) -> Int =>
+  let { i = u.load(cell) } in
+  let { got = u.read(tok, 0, buf + i, 1) } in
+  if (got <= 0) got
+  else if (u.load8(buf + i) == 10) got
+  else
+    let { t1 = u.store(got, cell, i + 1) } in
+    rtInputLoop(t1, buf, cell)
+
+rtOsInput <- () =>
+  let { buf = u.malloc(4096) } in
+  let { cell = u.malloc(16) } in
+  let { t0 = u.store(u.begin, cell, 0) } in
+  let { t1 = rtInputLoop(t0, buf, cell) } in
+  let { n = u.load(cell) } in
+  if (n <= 0) u.mk(0, (t1 * 0) + (n * 0))
+  else
+    let { hs = u.malloc(16) } in
+    let { bytes = u.malloc(n + 1) } in
+    let { s1 = u.store(t1, hs, n) } in
+    let { s2 = u.store(s1, hs + 8, bytes) } in
+    let { s3 = u.memcpy(s2, bytes, buf, n) } in
+    let { s4 = u.store8(s3, bytes + n, 0) } in
+    u.mkT(s4, 5, hs)
+
+// ham_os_read_file：open+lseek 定长+read；失败得 {}
+// （lseek 复位结果 m 必须并入依赖，否则惰性丢弃后 fd 停在末尾）
+rtOsReadFile <- (pb) =>
+  let { path = u.load(u.payload(pb) + 8) } in
+  let { fd = u.open(path, 0) } in
+  if (fd < 0) u.mk(0, fd * 0)
+  else
+    let { n = u.lseek(fd, 0, 2) } in
+    if (n < 0)
+      let { t = u.close(u.begin, fd) } in
+      u.mk(0, (t * 0) + (n * 0))
+    else
+      let { m = u.lseek(fd, 0, 0) } in
+      let { hs = u.malloc(16) } in
+      let { bytes = u.malloc(n + 1) } in
+      let { got = u.read((m * 0) + (n * 0), fd, bytes, n) } in
+      let { tc = u.close(got, fd) } in
+      if (got != n) u.mk(0, tc * 0)
+      else
+        let { t1 = u.store(tc, hs, n) } in
+        let { t2 = u.store(t1, hs + 8, bytes) } in
+        let { t3 = u.store8(t2, bytes + n, 0) } in
+        u.mkT(t3, 5, hs)
+
+// ham_os_write_file：O_WRONLY|O_CREAT|O_TRUNC（macOS 1537），0o644
+rtOsWriteFile <- (pb, cb) =>
+  let { path = u.load(u.payload(pb) + 8) } in
+  let { c = u.payload(cb) } in
+  let { fd = u.open(path, 1537) } in
+  if (fd < 0) u.mk(0, fd * 0)
+  else
+    let { n = u.write(u.begin, fd, u.load(c + 8), u.load(c)) } in
+    let { t = u.close(n, fd) } in
+    u.mk(0, t)
 "
 src = "// runtime.ham —— HAM 实现的运行时（无垫片计划的主体）
 // 受限风格：仅 Int/Bool/装箱值 + Unsafe 內建 + 递归；禁用会下调到运行时的
@@ -1236,6 +1522,289 @@ rtCmp <- (opb, ab, bb) =>
       let { same = if (u.payload(a) == u.payload(b)) 1 else 0 } in
       u.mk(4, if (op == 5) 1 - same else same)
   else u.mk(0, 0)
+
+// ---- 神谕与输出（无 printf/scanf：write(2)/read(2) + 自格式化）----
+
+// C 字符串长度（ham_trap 的消息是裸字节串）
+rtCStrLen <- (p: Int, n: Int) -> Int =>
+  if (u.load8(p + n) == 0) n
+  else rtCStrLen(p, n + 1)
+
+// 把装箱字符串写到 fd 1（write 结果必须并入返回值，否则被惰性丢弃）
+rtWriteStr <- (sb) =>
+  let { s = u.payload(sb) } in
+  let { n = u.write(u.begin, 1, u.load(s + 8), u.load(s)) } in
+  u.mk(0, n * 0)
+
+// ham_trap：消息（裸字节串指针装箱为 Int payload）写 fd 2 后终止
+rtTrap <- (mb) =>
+  let { msg = u.payload(mb) } in
+  let { len = rtCStrLen(msg, 0) } in
+  let { n = u.write(u.begin, 2, msg, len) } in
+  let { e = u.exit(1) } in
+  u.mk(0, n * 0)
+
+// ham_os_output：force 后按 tag 分派打印（Int/Bool 数字、Char 字符、
+// String 字节、Float 走 %f 风格），其余静默
+rtOsOutput <- (hb) =>
+  let { v = rtForce(hb) } in
+  let { t = u.tag(v) } in
+  if (t == 1) rtWriteStr(rtIntToStr(v))
+  else if (t == 2) rtWriteStr(rtDoubleToStrF(v))
+  else if (t == 3) rtWriteStr(rtCharToStr(u.mk(1, u.payload(v))))
+  else if (t == 4) rtWriteStr(rtIntToStr(u.mk(1, u.payload(v))))
+  else if (t == 5) rtWriteStr(v)
+  else u.mk(0, 0)
+
+// ham_str_of：String 直出，Char/Int/Float/Bool 转换，其余终止
+rtStrOf <- (hb) =>
+  let { v = rtForce(hb) } in
+  let { t = u.tag(v) } in
+  if (t == 5) v
+  else if (t == 3) rtCharToStr(u.mk(1, u.payload(v)))
+  else if (t == 1) rtIntToStr(v)
+  else if (t == 2) rtDoubleToStrG(v)
+  else if (t == 4) (if (u.payload(v) == 0) "false" else "true")
+  else u.exit(1)
+
+// 6 位十进制小数（前导零）：%f 小数部分
+rtPadDigits <- (tok: Int, buf: Int, x: Int, k: Int) -> Int =>
+  let { t1 = u.store8(tok, buf + k, 48 + (x % 10)) } in
+  if (k == 0) t1
+  else rtPadDigits(t1, buf, (x - (x % 10)) / 10, k - 1)
+
+rtPad6 <- (rf: Int) =>
+  let { hs = u.malloc(16) } in
+  let { bytes = u.malloc(7) } in
+  let { t1 = u.store(u.begin, hs, 6) } in
+  let { t2 = u.store(t1, hs + 8, bytes) } in
+  let { t3 = rtPadDigits(t2, bytes, rf, 5) } in
+  let { t4 = u.store8(t3, bytes + 6, 0) } in
+  u.mkT(t4, 5, hs)
+
+// %f 风格浮点格式化（6 位小数，对齐 ham_os_output/printf %f）
+rtDoubleToStrF <- (vb) =>
+  let { v = rtForce(vb) } in
+  let { isNeg = u.payload(u.folt(v, u.sitof(0))) } in
+  let { x = if (isNeg == 1) u.fsub(u.sitof(0), v) else v } in
+  let { ip = u.ftrunc(x) } in
+  let { frac = u.fsub(x, u.sitof(ip)) } in
+  let { rf0 = u.fadd(u.fmul(frac, u.sitof(1000000)),
+                     u.fdiv(u.sitof(1), u.sitof(2))) } in
+  let { rf1 = u.ftrunc(rf0) } in
+  let { carry = if (rf1 >= 1000000) 1 else 0 } in
+  let { ips = rtIntToStr(u.mk(1, ip + carry)) } in
+  let { rfs = rtPad6(if (carry == 1) 0 else rf1) } in
+  let { body = rtStrConcat(rtStrConcat(ips, rtCharToStr(u.mk(1, 46))), rfs) } in
+  if (isNeg == 1) rtStrConcat(rtCharToStr(u.mk(1, 45)), body)
+  else body
+
+// 归一化：x ∈ [1,10)，指数与尾数位模式写 cell（cell[0]=exp, cell[1]=bits）
+rtNorm <- (x, e: Int, cell: Int) -> Int =>
+  if (u.payload(u.foge(x, u.sitof(10))) != 0)
+    rtNorm(u.fdiv(x, u.sitof(10)), e + 1, cell)
+  else if (u.payload(u.folt(x, u.sitof(1))) != 0)
+    rtNorm(u.fmul(x, u.sitof(10)), e - 1, cell)
+  else
+    let { t1 = u.store(u.begin, cell, e) } in
+    u.store(t1, cell + 8, u.payload(x))
+
+// 提取 k 位有效数字（归一化尾数 m ∈ [1,10)）
+rtGDigits <- (tok: Int, buf: Int, m, i: Int, k: Int) -> Int =>
+  if (i >= k) tok
+  else
+    let { d = u.ftrunc(m) } in
+    let { m2 = u.fmul(u.fsub(m, u.sitof(d)), u.sitof(10)) } in
+    let { t1 = u.store8(tok, buf + i, 48 + d) } in
+    rtGDigits(t1, buf, m2, i + 1, k)
+
+// 从 buf[i] 向前进位（'9'→'0' 进位）；返回 1 表示溢出（999999→1e+06）
+rtGRound <- (tok: Int, buf: Int, i: Int) -> Int =>
+  let { c = u.load8(buf + i) } in
+  if (c < 57)
+    let { t1 = u.store8(tok, buf + i, c + 1) } in
+    t1 * 0
+  else
+    let { t1 = u.store8(tok, buf + i, 48) } in
+    if (i == 0) (t1 * 0) + 1
+    else rtGRound(t1, buf, i - 1) + (t1 * 0)
+
+// 末尾 '0' 回退计数（至少留 1 位）
+rtGTrim <- (buf: Int, i: Int) -> Int =>
+  if (i <= 1) i
+  else if (u.load8(buf + i - 1) == 48) rtGTrim(buf, i - 1)
+  else i
+
+// 追加 src[0..n) 到 out+pos（pos 单元格自增）
+rtAppend <- (tok: Int, out: Int, posCell: Int, src: Int, n: Int) -> Int =>
+  let { p = u.load(posCell) } in
+  let { t1 = u.memcpy(tok, out + p, src, n) } in
+  u.store(t1, posCell, p + n)
+
+// 追加 1 字节
+rtAppendByte <- (tok: Int, out: Int, posCell: Int, b: Int) -> Int =>
+  let { p = u.load(posCell) } in
+  let { t1 = u.store8(tok, out + p, b) } in
+  u.store(t1, posCell, p + 1)
+
+// 追加 k 个 '0'
+rtAppendZeros <- (tok: Int, out: Int, posCell: Int, k: Int) -> Int =>
+  if (k <= 0) tok
+  else
+    let { t1 = rtAppendByte(tok, out, posCell, 48) } in
+    rtAppendZeros(t1, out, posCell, k - 1)
+
+// 科学计数法：d[.rest]e±XX（%g 指数至少两位）
+rtGSci <- (tok: Int, out: Int, posCell: Int, dbuf: Int, n: Int, e: Int) -> Int =>
+  let { t1 = rtAppend(tok, out, posCell, dbuf, 1) } in
+  let { t2 = if (n > 1)
+        let { ta = rtAppendByte(t1, out, posCell, 46) } in
+        rtAppend(ta, out, posCell, dbuf + 1, n - 1)
+      else t1 } in
+  let { t3 = rtAppendByte(t2, out, posCell, 101) } in
+  let { t4 = rtAppendByte(t3, out, posCell, if (e < 0) 45 else 43) } in
+  let { ae = if (e < 0) 0 - e else e } in
+  let { es = rtIntToStr(u.mk(1, ae)) } in
+  let { esP = u.payload(es) } in
+  let { esLen = u.load(esP) } in
+  let { t5 = rtAppendZeros(t4, out, posCell, 2 - esLen) } in
+  rtAppend(t5, out, posCell, u.load(esP + 8), esLen)
+
+// 定点（e >= 0）：整数位补齐，剩余为小数位
+rtGFix <- (tok: Int, out: Int, posCell: Int, dbuf: Int, n: Int, e: Int, i: Int) -> Int =>
+  if (i > e)
+    if (n - 1 > e)
+      let { ta = rtAppendByte(tok, out, posCell, 46) } in
+      rtAppend(ta, out, posCell, dbuf + e + 1, n - e - 1)
+    else tok
+  else
+    let { b = if (i < n) u.load8(dbuf + i) else 48 } in
+    let { t1 = rtAppendByte(tok, out, posCell, b) } in
+    rtGFix(t1, out, posCell, dbuf, n, e, i + 1)
+
+// 小定点（-4 <= e < 0）：0.00…ddd
+rtGSmall <- (tok: Int, out: Int, posCell: Int, dbuf: Int, n: Int, e: Int) -> Int =>
+  let { t1 = rtAppendByte(tok, out, posCell, 48) } in
+  let { t2 = rtAppendByte(t1, out, posCell, 46) } in
+  let { t3 = rtAppendZeros(t2, out, posCell, (0 - e) - 1) } in
+  rtAppend(t3, out, posCell, dbuf, n)
+
+// %g 风格浮点格式化（6 位有效数字，末位四舍五入，尾随零裁剪；
+// e >= 6 或 e < -4 走科学计数法，对齐 ham_double_to_str 的 %g）
+rtDoubleToStrG <- (vb) =>
+  let { v = rtForce(vb) } in
+  if (u.payload(u.foeq(v, u.sitof(0))) != 0) rtCharToStr(u.mk(1, 48))
+  else
+    let { neg = u.payload(u.folt(v, u.sitof(0))) } in
+    let { x = if (neg == 1) u.fsub(u.sitof(0), v) else v } in
+    let { cell = u.malloc(16) } in
+    let { tn = rtNorm(x, 0, cell) } in
+    let { e0 = u.load(cell) } in
+    let { m = u.mk(2, u.load(cell + 8)) } in
+    let { dbuf = u.malloc(8) } in
+    let { td = rtGDigits(tn, dbuf, m, 0, 7) } in
+    let { ov = if (u.load8(dbuf + 6) >= 53) rtGRound(td, dbuf, 5) else td * 0 } in
+    let { e = e0 + ov } in
+    let { n = rtGTrim(dbuf, 6) } in
+    let { out = u.malloc(40) } in
+    let { posCell = u.malloc(16) } in
+    let { t0 = u.store((td * 0) + (ov * 0), posCell, 0) } in
+    let { t1 = if (neg == 1) rtAppendByte(t0, out, posCell, 45) else t0 } in
+    let { t2 = if ((e >= 6) || (e < 0 - 4)) rtGSci(t1, out, posCell, dbuf, n, e)
+               else if (e >= 0) rtGFix(t1, out, posCell, dbuf, n, e, 0)
+               else rtGSmall(t1, out, posCell, dbuf, n, e) } in
+    let { len = u.load(posCell) } in
+    let { hs = u.malloc(16) } in
+    let { t3 = u.store(t2, hs, len) } in
+    let { t4 = u.store(t3, hs + 8, out) } in
+    let { t5 = u.store8(t4, out + len, 0) } in
+    u.mkT(t5, 5, hs)
+
+// 跳过空白
+rtSkipWs <- (buf: Int, i: Int, n: Int) -> Int =>
+  if (i >= n) i
+  else
+    let { c = u.load8(buf + i) } in
+    if ((c == 32) || (c == 10) || (c == 9) || (c == 13)) rtSkipWs(buf, i + 1, n)
+    else i
+
+// 十进制数字累积
+rtDigits <- (buf: Int, i: Int, n: Int, acc: Int) -> Int =>
+  if (i >= n) acc
+  else
+    let { c = u.load8(buf + i) } in
+    if ((c < 48) || (c > 57)) acc
+    else rtDigits(buf, i + 1, n, (acc * 10) + c - 48)
+
+// scanf %lld 替代：读一整块后跳过空白、解析可选负号与数字
+rtOsInputInt <- () =>
+  let { buf = u.malloc(256) } in
+  let { n = u.read(u.begin, 0, buf, 255) } in
+  let { j = rtSkipWs(buf, 0, n) } in
+  let { neg = if ((j < n) && (u.load8(buf + j) == 45)) 1 else 0 } in
+  let { v = rtDigits(buf, j + neg, n, 0) } in
+  u.mk(1, if (neg == 1) 0 - v else v)
+
+// ham_os_input：逐字节读到换行（fgets 语义：剩余输入留给后续读取）
+rtInputLoop <- (tok: Int, buf: Int, cell: Int) -> Int =>
+  let { i = u.load(cell) } in
+  let { got = u.read(tok, 0, buf + i, 1) } in
+  if (got <= 0) got
+  else if (u.load8(buf + i) == 10) got
+  else
+    let { t1 = u.store(got, cell, i + 1) } in
+    rtInputLoop(t1, buf, cell)
+
+rtOsInput <- () =>
+  let { buf = u.malloc(4096) } in
+  let { cell = u.malloc(16) } in
+  let { t0 = u.store(u.begin, cell, 0) } in
+  let { t1 = rtInputLoop(t0, buf, cell) } in
+  let { n = u.load(cell) } in
+  if (n <= 0) u.mk(0, (t1 * 0) + (n * 0))
+  else
+    let { hs = u.malloc(16) } in
+    let { bytes = u.malloc(n + 1) } in
+    let { s1 = u.store(t1, hs, n) } in
+    let { s2 = u.store(s1, hs + 8, bytes) } in
+    let { s3 = u.memcpy(s2, bytes, buf, n) } in
+    let { s4 = u.store8(s3, bytes + n, 0) } in
+    u.mkT(s4, 5, hs)
+
+// ham_os_read_file：open+lseek 定长+read；失败得 {}
+// （lseek 复位结果 m 必须并入依赖，否则惰性丢弃后 fd 停在末尾）
+rtOsReadFile <- (pb) =>
+  let { path = u.load(u.payload(pb) + 8) } in
+  let { fd = u.open(path, 0) } in
+  if (fd < 0) u.mk(0, fd * 0)
+  else
+    let { n = u.lseek(fd, 0, 2) } in
+    if (n < 0)
+      let { t = u.close(u.begin, fd) } in
+      u.mk(0, (t * 0) + (n * 0))
+    else
+      let { m = u.lseek(fd, 0, 0) } in
+      let { hs = u.malloc(16) } in
+      let { bytes = u.malloc(n + 1) } in
+      let { got = u.read((m * 0) + (n * 0), fd, bytes, n) } in
+      let { tc = u.close(got, fd) } in
+      if (got != n) u.mk(0, tc * 0)
+      else
+        let { t1 = u.store(tc, hs, n) } in
+        let { t2 = u.store(t1, hs + 8, bytes) } in
+        let { t3 = u.store8(t2, bytes + n, 0) } in
+        u.mkT(t3, 5, hs)
+
+// ham_os_write_file：O_WRONLY|O_CREAT|O_TRUNC（macOS 1537），0o644
+rtOsWriteFile <- (pb, cb) =>
+  let { path = u.load(u.payload(pb) + 8) } in
+  let { c = u.payload(cb) } in
+  let { fd = u.open(path, 1537) } in
+  if (fd < 0) u.mk(0, fd * 0)
+  else
+    let { n = u.write(u.begin, fd, u.load(c + 8), u.load(c)) } in
+    let { t = u.close(n, fd) } in
+    u.mk(0, t)
 { os } = import("os")
 put = (c: Char) -> String => "c:" + c
 pick = p => p.x + p.y

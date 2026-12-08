@@ -155,7 +155,10 @@ needLibc = st =>
                   "declare i32 @memcmp(ptr, ptr, i64)\n" +
                   "declare i64 @write(i32, ptr, i64)\n" +
                   "declare i64 @read(i32, ptr, i64)\n" +
-                  "declare void @exit(i32)\n" })
+                  "declare void @exit(i32)\n" +
+                  "declare i32 @open(ptr, i32, ...)\n" +
+                  "declare i32 @close(i32)\n" +
+                  "declare i64 @lseek(i32, i64, i32)\n" })
 
 needRuntime = st =>
   let { stT = needHcTypes(st) } in
@@ -306,12 +309,24 @@ strToHPtr = (st, v) =>
     { st = r.st, text = r.v }
   else if ((v.tag == "opnd") && (v.ty == "double"))
     let { st1 = needRuntime(st) } in
-    let { r = stEmitVal(st1, "call ptr @ham_double_to_str(double " + v.text + ")") } in
-    { st = r.st, text = r.name }
+    let { f = rtLookup(st1, "rtDoubleToStrG") } in
+    if (f.ok)
+      let { b = box(f.st, v) } in
+      let { q = rtCallUnboxPtr(b.st, f.v, [b]) } in
+      { st = q.st, text = q.v }
+    else
+      let { r = stEmitVal(f.st, "call ptr @ham_double_to_str(double " + v.text + ")") } in
+      { st = r.st, text = r.name }
   else if (v.tag == "hval")
     let { st1 = needRuntime(st) } in
-    let { r = stEmitVal(st1, "call ptr @ham_str_of(%HamValue " + v.text + ")") } in
-    { st = r.st, text = r.name }
+    let { f = rtLookup(st1, "rtStrOf") } in
+    if (f.ok)
+      let { b = box(f.st, v) } in
+      let { q = rtCallUnboxPtr(b.st, f.v, [b]) } in
+      { st = q.st, text = q.v }
+    else
+      let { r = stEmitVal(f.st, "call ptr @ham_str_of(%HamValue " + v.text + ")") } in
+      { st = r.st, text = r.name }
   else { st = stEmit(st, "; ERROR: 无法转换为字符串指针（" + v.tag + "）"), text = "null" }
 
 // ---- 装箱 / 拆箱（%HamValue = { i32 tag, i64 payload }）----
@@ -718,6 +733,15 @@ emitStrConcat = (st, l, r) =>
       let { c = stEmitVal(rh.st, "call ptr @ham_str_concat(ptr " + lh.text + ", ptr " + rh.text + ")") } in
       { st = c.st, v = hstrV(c.name) }
 
+// 终止（ham_trap 翻转）：消息全局 C 字符串装箱为 Int payload 传入 rtTrap
+emitTrap = (st, msgGlobal) =>
+  let { f = rtLookup(st, "rtTrap") } in
+  if (f.ok)
+    let { bk = boxLit(f.st, 1, "ptrtoint (ptr " + msgGlobal + " to i64)") } in
+    let { c = rtCallBoxed(bk.st, f.v, [bk]) } in
+    c.st
+  else stEmit(st, "call void @ham_trap(ptr " + msgGlobal + ")")
+
 // 下标越界检查：失败分支 ham_trap + unreachable，成功分支继续
 stBoundsCheck = (st, idx, len) =>
   let { g = addGlobalString(needRuntime(st), "array index out of bounds") } in
@@ -728,7 +752,7 @@ stBoundsCheck = (st, idx, len) =>
   let { c3 = stEmitVal(c2.st, "or i1 " + c1.name + ", " + c2.name) } in
   let { st1 = stEmit(c3.st, "br i1 " + c3.name + ", label %" + badL.name + ", label %" + okL.name) } in
   let { st2 = stBeginBlock(st1, badL.name) } in
-  let { st3 = stEmit(st2, "call void @ham_trap(ptr " + g.name + ")") } in
+  let { st3 = emitTrap(st2, g.name) } in
   let { st4 = stEmit(st3, "unreachable") } in
   stBeginBlock(st4, okL.name)
 
@@ -741,7 +765,7 @@ emitCoerce = (st, hv, tagNum, ty, msg) =>
   let { c = stEmitVal(t.st, "icmp ne i32 " + t.name + ", " + str(tagNum)) } in
   let { st1 = stEmit(c.st, "br i1 " + c.name + ", label %" + badL.name + ", label %" + okL.name) } in
   let { st2 = stBeginBlock(st1, badL.name) } in
-  let { st3 = stEmit(st2, "call void @ham_trap(ptr " + g.name + ")") } in
+  let { st3 = emitTrap(st2, g.name) } in
   let { st4 = stEmit(st3, "unreachable") } in
   let { st5 = stBeginBlock(st4, okL.name) } in
   unboxFromHv(st5, hv, ty)
@@ -1072,38 +1096,65 @@ emitLogic = (st, op, xv, yv) =>
   let { r = stEmitVal(y.st, (if (op == "&&") "and" else "or") + " i1 " + x.name + ", " + y.name) } in
   { st = r.st, v = opndV(r.name, "i1") }
 
+// 直接写字节（write 结果可丢弃：emit 级 stEmitVal 显式发射，非惰性绑定）
+emitWriteBytes = (st, ptr, lenText) =>
+  let { r = stEmitVal(needLibc(st), "call i64 @write(i32 1, ptr " + ptr +
+                      ", i64 " + lenText + ")") } in
+  r.st
+
+// HamString* 经头部 len/bytes 写出
+emitWriteHStr = (st, ptr) =>
+  let { st1 = needLibc(needHcTypes(st)) } in
+  let { lp = stEmitVal(st1, "getelementptr %HamString, ptr " + ptr + ", i32 0, i32 0") } in
+  let { l = stEmitVal(lp.st, "load i64, ptr " + lp.name) } in
+  let { bp = stEmitVal(l.st, "getelementptr %HamString, ptr " + ptr + ", i32 0, i32 1") } in
+  let { b = stEmitVal(bp.st, "load ptr, ptr " + bp.name) } in
+  let { r = stEmitVal(b.st, "call i64 @write(i32 1, ptr " + b.name + ", i64 " + l.name + ")") } in
+  r.st
+
 emitPrint = (st, v) =>
-  let { st1 = needPrintf(st) } in
   if (v.tag == "strc")
-    let { g = addGlobalString(st1, v.v) } in
-    { st = stEmitVal(g.st, "call i32 (ptr, ...) @printf(ptr @.fmt.s, ptr " + g.name + ")").st,
-      v = emptyV }
+    let { g = addGlobalString(st, v.v) } in
+    { st = emitWriteBytes(g.st, g.name, str(Array.length(v.v))), v = emptyV }
   else if (v.tag == "charc")
-    { st = stEmitVal(st1, "call i32 (ptr, ...) @printf(ptr @.fmt.c, i32 " + str(code(v.c)) + ")").st,
-      v = emptyV }
+    let { g = addGlobalString(st, "" + v.c) } in
+    { st = emitWriteBytes(g.st, g.name, "1"), v = emptyV }
   else if (v.tag == "hstr")
-    let { st2 = needRuntime(st1) } in
-    let { b = stEmitVal(st2, "getelementptr %HamString, ptr " + v.ptr + ", i32 0, i32 1") } in
-    let { p = stEmitVal(b.st, "load ptr, ptr " + b.name) } in
-    { st = stEmitVal(p.st, "call i32 (ptr, ...) @printf(ptr @.fmt.s, ptr " + p.name + ")").st,
-      v = emptyV }
+    { st = emitWriteHStr(st, v.ptr), v = emptyV }
   else if (v.tag == "hval")
-    let { st2 = needRuntime(st1) } in
-    { st = stEmit(st2, "call void @ham_os_output(%HamValue " + v.text + ")"), v = emptyV }
+    let { f = rtLookup(st, "rtOsOutput") } in
+    if (f.ok)
+      let { b = box(f.st, v) } in
+      let { c = rtCallBoxed(b.st, f.v, [b]) } in
+      { st = c.st, v = emptyV }
+    else
+      let { st2 = needRuntime(f.st) } in
+      { st = stEmit(st2, "call void @ham_os_output(%HamValue " + v.text + ")"), v = emptyV }
   else
-    let { o = vToOpnd(st1, v) } in
+    let { o = vToOpnd(st, v) } in
     { st = emitPrintOpnd(o.st, o), v = emptyV }
 
 emitPrintOpnd = (st, o) =>
-  if (o.ty == "ptr") stEmitVal(st, "call i32 (ptr, ...) @printf(ptr @.fmt.s, ptr " + o.text + ")").st
-  else if (o.ty == "i64") stEmitVal(st, "call i32 (ptr, ...) @printf(ptr @.fmt.d, i64 " + o.text + ")").st
-  else if (o.ty == "double") stEmitVal(st, "call i32 (ptr, ...) @printf(ptr @.fmt.f, double " + o.text + ")").st
+  if (o.ty == "ptr")
+    // 裸 C 字符串指针无长度信息（原 printf %s 路径）：不应出现，报错兜底
+    stEmit(st, "; ERROR: os.output 不支持裸指针")
+  else if (o.ty == "i64")
+    let { h = strToHPtr(st, opndV(o.text, "i64")) } in emitWriteHStr(h.st, h.text)
+  else if (o.ty == "double")
+    let { f = rtLookup(st, "rtDoubleToStrF") } in
+    if (f.ok)
+      let { b = box(f.st, opndV(o.text, "double")) } in
+      let { q = rtCallUnboxPtr(b.st, f.v, [b]) } in
+      emitWriteHStr(q.st, q.v)
+    else
+      let { st1 = needPrintf(f.st) } in
+      stEmitVal(st1, "call i32 (ptr, ...) @printf(ptr @.fmt.f, double " + o.text + ")").st
   else if (o.ty == "i1")
-    let { r = stEmitVal(st, "zext i1 " + o.text + " to i32") } in
-    stEmitVal(r.st, "call i32 (ptr, ...) @printf(ptr @.fmt.d32, i32 " + r.name + ")").st
+    // 对齐 ham_os_output 的 Bool 打印（%d 整数 0/1）
+    let { z = stEmitVal(st, "zext i1 " + o.text + " to i64") } in
+    let { h = strToHPtr(z.st, opndV(z.name, "i64")) } in emitWriteHStr(h.st, h.text)
   else if (o.ty == "i8")
-    let { r = stEmitVal(st, "zext i8 " + o.text + " to i32") } in
-    stEmitVal(r.st, "call i32 (ptr, ...) @printf(ptr @.fmt.c, i32 " + r.name + ")").st
+    let { h = strToHPtr(st, opndV(o.text, "i8")) } in emitWriteHStr(h.st, h.text)
   else stEmit(st, "; ERROR: os.output 不支持该类型")
 
 // ---- 神谕 ----
@@ -1147,6 +1198,10 @@ unsafeToken = () => combV([
   { key = "icall2", value = nativeV("uIcall2", {}) },
   { key = "icall3", value = nativeV("uIcall3", {}) },
   { key = "sitof", value = nativeV("uSitof", {}) },
+  { key = "ftrunc", value = nativeV("uFTrunc", {}) },
+  { key = "open", value = nativeV("uOpen", {}) },
+  { key = "close", value = nativeV("uClose", {}) },
+  { key = "lseek", value = nativeV("uLseek", {}) },
   { key = "fadd", value = nativeV("uFAdd", {}) },
   { key = "fsub", value = nativeV("uFSub", {}) },
   { key = "fmul", value = nativeV("uFMul", {}) },
@@ -1205,28 +1260,53 @@ callNative = (st, f, args) =>
   else if (f.name == "output")
     let { r = emitPrint(st, args[0]) } in { st = r.st, v = advanceToken(f.capture, emptyV) }
   else if (f.name == "inputInt")
-    let { st1 = needScanfInt(st) } in
-    let { r1 = stEmitVal(st1, "call i32 (ptr, ...) @scanf(ptr @.scanf.fmt.d, ptr @inbuf.d)") } in
-    let { r2 = stEmitVal(r1.st, "load i64, ptr @inbuf.d") } in
-    { st = r2.st, v = advanceToken(f.capture, opndV(r2.name, "i64")) }
+    let { f2 = rtLookup(st, "rtOsInputInt") } in
+    if (f2.ok)
+      let { c = rtCallBoxed(f2.st, f2.v, []) } in
+      let { p = stEmitVal(c.st, "extractvalue %HamValue " + c.v.text + ", 1") } in
+      { st = p.st, v = advanceToken(f.capture, opndV(p.name, "i64")) }
+    else
+      let { st1 = needScanfInt(f2.st) } in
+      let { r1 = stEmitVal(st1, "call i32 (ptr, ...) @scanf(ptr @.scanf.fmt.d, ptr @inbuf.d)") } in
+      let { r2 = stEmitVal(r1.st, "load i64, ptr @inbuf.d") } in
+      { st = r2.st, v = advanceToken(f.capture, opndV(r2.name, "i64")) }
   else if (f.name == "input")
-    let { st1 = needRuntime(st) } in
-    let { r = stEmitVal(st1, "call %HamValue @ham_os_input()") } in
-    let { v = unboxFromHv(r.st, r.name, "hstr") } in
-    { st = v.st, v = advanceToken(f.capture, v.v) }
+    let { f2 = rtLookup(needRuntime(st), "rtOsInput") } in
+    if (f2.ok)
+      let { c = rtCallBoxed(f2.st, f2.v, []) } in
+      let { v = unboxDesc(c.st, c.v.text, "hstr") } in
+      { st = v.st, v = advanceToken(f.capture, v.v) }
+    else
+      let { r = stEmitVal(f2.st, "call %HamValue @ham_os_input()") } in
+      let { v = unboxFromHv(r.st, r.name, "hstr") } in
+      { st = v.st, v = advanceToken(f.capture, v.v) }
   else if (f.name == "readFile")
     let { st1 = needRuntime(st) } in
     let { p = strToHPtr(st1, args[0]) } in
-    let { r = stEmitVal(p.st, "call %HamValue @ham_os_read_file(ptr " + p.text + ")") } in
-    // 类型断言降级：读取失败（Empty）运行时 trap，而不是 eval 的 {}
-    let { v = emitCoerce(r.st, r.name, 5, "hstr", "os.readFile 读取失败") } in
-    { st = v.st, v = advanceToken(f.capture, v.v) }
+    let { f2 = rtLookup(p.st, "rtOsReadFile") } in
+    if (f2.ok)
+      let { bp = boxPtr(f2.st, p.text, 5) } in
+      let { c = rtCallBoxed(bp.st, f2.v, [bp]) } in
+      // 类型断言降级：读取失败（Empty）运行时 trap，而不是 eval 的 {}
+      let { v = emitCoerce(c.st, c.v.text, 5, "hstr", "os.readFile 读取失败") } in
+      { st = v.st, v = advanceToken(f.capture, v.v) }
+    else
+      let { r = stEmitVal(f2.st, "call %HamValue @ham_os_read_file(ptr " + p.text + ")") } in
+      let { v = emitCoerce(r.st, r.name, 5, "hstr", "os.readFile 读取失败") } in
+      { st = v.st, v = advanceToken(f.capture, v.v) }
   else if (f.name == "writeFile")
     let { st1 = needRuntime(st) } in
     let { p = strToHPtr(st1, args[0]) } in
     let { c = strToHPtr(p.st, args[1]) } in
-    let { r = stEmitVal(c.st, "call %HamValue @ham_os_write_file(ptr " + p.text + ", ptr " + c.text + ")") } in
-    { st = r.st, v = advanceToken(f.capture, emptyV) }
+    let { f2 = rtLookup(c.st, "rtOsWriteFile") } in
+    if (f2.ok)
+      let { bp = boxPtr(f2.st, p.text, 5) } in
+      let { bc = boxPtr(bp.st, c.text, 5) } in
+      let { r = rtCallBoxed(bc.st, f2.v, [bp, bc]) } in
+      { st = r.st, v = advanceToken(f.capture, emptyV) }
+    else
+      let { r = stEmitVal(f2.st, "call %HamValue @ham_os_write_file(ptr " + p.text + ", ptr " + c.text + ")") } in
+      { st = r.st, v = advanceToken(f.capture, emptyV) }
   else if (f.name == "str")
     let { a = args[0] } in
     (if (a.tag == "strc") { st = st, v = a }
@@ -1239,8 +1319,14 @@ callNative = (st, f, args) =>
        { st = r.st, v = hstrV(r.v) }
      else if ((a.tag == "opnd") && (a.ty == "double"))
        let { st1 = needRuntime(st) } in
-       let { r = stEmitVal(st1, "call ptr @ham_double_to_str(double " + a.text + ")") } in
-       { st = r.st, v = hstrV(r.name) }
+       let { f = rtLookup(st1, "rtDoubleToStrG") } in
+       if (f.ok)
+         let { b = box(f.st, a) } in
+         let { q = rtCallUnboxPtr(b.st, f.v, [b]) } in
+         { st = q.st, v = hstrV(q.v) }
+       else
+         let { r = stEmitVal(f.st, "call ptr @ham_double_to_str(double " + a.text + ")") } in
+         { st = r.st, v = hstrV(r.name) }
      else if ((a.tag == "opnd") && (a.ty == "i8"))
        let { st1 = needRuntime(st) } in
        let { z = stEmitVal(st1, "zext i8 " + a.text + " to i64") } in
@@ -1251,8 +1337,14 @@ callNative = (st, f, args) =>
        { st = st, v = strcV(if (a.text == "1") "true" else "false") }
      else if (a.tag == "hval")
        let { st1 = needRuntime(st) } in
-       let { r = stEmitVal(st1, "call ptr @ham_str_of(%HamValue " + a.text + ")") } in
-       { st = r.st, v = hstrV(r.name) }
+       let { f = rtLookup(st1, "rtStrOf") } in
+       if (f.ok)
+         let { b = box(f.st, a) } in
+         let { q = rtCallUnboxPtr(b.st, f.v, [b]) } in
+         { st = q.st, v = hstrV(q.v) }
+       else
+         let { r = stEmitVal(f.st, "call ptr @ham_str_of(%HamValue " + a.text + ")") } in
+         { st = r.st, v = hstrV(r.name) }
      else { st = stEmit(st, "; ERROR: str 不支持该类型的值"), v = emptyV })
   else if (f.name == "code")
     let { a = args[0] } in
@@ -1512,6 +1604,37 @@ callNative = (st, f, args) =>
   else if (f.name == "uFOge") uFF2(st, "foge", args, "oge", 4)
   else if (f.name == "uFOeq") uFF2(st, "foeq", args, "oeq", 4)
   else if (f.name == "uFOne") uFF2(st, "fone", args, "one", 4)
+  else if (f.name == "uFTrunc")
+    let { a = uRaw(needHcTypes(st), args[0], "ftrunc") } in
+    let { pa = stEmitVal(a.st, "extractvalue %HamValue " + a.text + ", 1") } in
+    let { da = stEmitVal(pa.st, "bitcast i64 " + pa.name + " to double") } in
+    let { t = stEmitVal(da.st, "fptosi double " + da.name + " to i64") } in
+    { st = t.st, v = opndV(t.name, "i64") }
+  else if (f.name == "uOpen")
+    // open(path, flags, 0o644)：flags 按 macOS（O_WRONLY|O_CREAT|O_TRUNC=1537）
+    let { p = uI64(st, args[0], "open") } in
+    let { fl = uI64(p.st, args[1], "open") } in
+    let { pp = stEmitVal(needLibc(fl.st), "inttoptr i64 " + p.text + " to ptr") } in
+    let { f32 = stEmitVal(pp.st, "trunc i64 " + fl.text + " to i32") } in
+    let { r = stEmitVal(f32.st, "call i32 (ptr, i32, ...) @open(ptr " + pp.name +
+                        ", i32 " + f32.name + ", i32 420)") } in
+    let { z = stEmitVal(r.st, "sext i32 " + r.name + " to i64") } in
+    { st = z.st, v = opndV(z.name, "i64") }
+  else if (f.name == "uClose")
+    let { tok = uI64(st, args[0], "close") } in
+    let { fd = uI64(tok.st, args[1], "close") } in
+    let { f32 = stEmitVal(needLibc(fd.st), "trunc i64 " + fd.text + " to i32") } in
+    let { st2 = stEmit(f32.st, "call i32 @close(i32 " + f32.name + ")") } in
+    uBump(st2, tok.text)
+  else if (f.name == "uLseek")
+    let { fd = uI64(st, args[0], "lseek") } in
+    let { off = uI64(fd.st, args[1], "lseek") } in
+    let { wh = uI64(off.st, args[2], "lseek") } in
+    let { f32 = stEmitVal(needLibc(wh.st), "trunc i64 " + fd.text + " to i32") } in
+    let { w32 = stEmitVal(f32.st, "trunc i64 " + wh.text + " to i32") } in
+    let { r = stEmitVal(w32.st, "call i64 @lseek(i32 " + f32.name + ", i64 " + off.text +
+                        ", i32 " + w32.name + ")") } in
+    { st = r.st, v = opndV(r.name, "i64") }
   else { st = stEmit(st, "; ERROR: 未知神谕 " + f.name), v = emptyV }
 
 // ---- 函数调用 ----

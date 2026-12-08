@@ -1,3 +1,5 @@
+3.000000
+io=HAM8
 n=42
 neg=-42 zero=0
 len=3
@@ -19,4 +21,7 @@ dquo=4
 ddiv=y
 df=y
 dseq=y
+g=2.5 g2=1e+06 g3=0.001
+bool=true
+ch=a
 c:A

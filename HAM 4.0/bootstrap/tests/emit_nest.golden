@@ -146,6 +146,7 @@ isStrLit = <function>
 isStrLikeV = <function>
 litText = <function>
 emitStrConcat = <function>
+emitTrap = <function>
 stBoundsCheck = <function>
 emitCoerce = <function>
 arrLenOpnd = <function>
@@ -175,6 +176,8 @@ cmpPred = <function>
 emitCompare = <function>
 condToI1 = <function>
 emitLogic = <function>
+emitWriteBytes = <function>
+emitWriteHStr = <function>
 emitPrint = <function>
 emitPrintOpnd = <function>
 advanceToken = <function>
@@ -296,7 +299,16 @@ declare %HamValue @ham_comb_override(%HamValue, %HamValue)
 declare %HamValue @ham_arr_at(ptr, i64)
 declare %HamValue @ham_dyn_modify(%HamValue, %HamValue, %HamValue)
 declare i32 @scanf(ptr, ...)
-declare i32 @printf(ptr, ...)
+declare ptr @malloc(i64)
+declare void @free(ptr)
+declare ptr @memcpy(ptr, ptr, i64)
+declare i32 @memcmp(ptr, ptr, i64)
+declare i64 @write(i32, ptr, i64)
+declare i64 @read(i32, ptr, i64)
+declare void @exit(i32)
+declare i32 @open(ptr, i32, ...)
+declare i32 @close(i32)
+declare i64 @lseek(i32, i64, i32)
 
 @.scanf.fmt.d = private unnamed_addr constant [5 x i8] c"%lld\00"
 @inbuf.d = global i64 0
@@ -344,11 +356,6 @@ declare i32 @printf(ptr, ...)
 @.keys.41 = private unnamed_addr constant [2 x ptr] [ ptr @.hstr.38, ptr @.hstr.40 ]
 @.str.42 = private unnamed_addr constant [6 x i8] c"items\00"
 @.hstr.43 = private unnamed_addr constant %HamString { i64 5, ptr @.str.42 }
-@.fmt.s = private unnamed_addr constant [3 x i8] c"%s\00"
-@.fmt.d = private unnamed_addr constant [5 x i8] c"%lld\00"
-@.fmt.f = private unnamed_addr constant [3 x i8] c"%f\00"
-@.fmt.c = private unnamed_addr constant [3 x i8] c"%c\00"
-@.fmt.d32 = private unnamed_addr constant [3 x i8] c"%d\00"
 
 define %HamValue @ham_0(ptr %env) {
 entry:
@@ -582,7 +589,12 @@ entry:
   store %HamValue %96, ptr %97
   %98 = call %HamValue @ham_3(ptr %88, i64 %87)
   %99 = extractvalue %HamValue %98, 1
-  %100 = call i32 (ptr, ...) @printf(ptr @.fmt.d, i64 %99)
+  %100 = call ptr @ham_int_to_str(i64 %99)
+  %101 = getelementptr %HamString, ptr %100, i32 0, i32 0
+  %102 = load i64, ptr %101
+  %103 = getelementptr %HamString, ptr %100, i32 0, i32 1
+  %104 = load ptr, ptr %103
+  %105 = call i64 @write(i32 1, ptr %104, i64 %102)
   ret i32 0
 }
 "

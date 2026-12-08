@@ -1,13 +1,17 @@
-// runtime-in-unit 对拍：分配与容器调用点翻转 runtime.ham（HAM 实现）
-// 覆盖：rtStrConcat / rtIntToStr（含负值与零）/ rtCharToStr /
-//       rtArrayNew（惰性槽位与闭包环境）/ rtArrayConcat / rtCombNewk / rtClosureNew
+// runtime-in-unit 对拍：运行时全面翻转 runtime.ham（HAM 实现）
+// 覆盖：分配容器 / 动态分派 / 神谕（input/inputInt/output 浮点 %f）/
+//       str 格式化（%g 科学计数法与小定点、Bool/Char 经 rtStrOf）
 { os } = import("os")
 rt = os.readFile("runtime.ham").value
 src = rt + "{ os } = import(\"os\")\n" +
   "put = (c: Char) -> String => \"c:\" + c\n" +
   "pick = p => p.x + p.y\n" +
   "ov = [{ a = 1 }][0] <| { b = 2 }\n" +
-  "main = os.output(" +
+  "who = os.input\n" +
+  "nn = os.inputInt\n" +
+  "osx = os.output(1.5 * 2)\n" +
+  "main = os.output(if (osx.value == {}) \"\\n\" + " +
+  "\"io=\" + who.value + str(nn.value + 1) + \"\\n\" +" +
   "\"n=\" + str(40 + 2) + \"\\n\" +" +
   "\"neg=\" + str(0 - 42) + \" zero=\" + str(0) + \"\\n\" +" +
   "\"len=\" + str(Array.length([1, 2] + [3])) + \"\\n\" +" +
@@ -29,5 +33,8 @@ src = rt + "{ os } = import(\"os\")\n" +
   "\"ddiv=\" + (if ([7][0] / 2 == 3.5) \"y\" else \"n\") + \"\\n\" +" +
   "\"df=\" + (if ([1.5][0] * 2 == 3.0) \"y\" else \"n\") + \"\\n\" +" +
   "\"dseq=\" + (if ([\"ab\"][0] == \"ab\") \"y\" else \"n\") + \"\\n\" +" +
-  "put('A') + \"\\n\")\n"
+  "\"g=\" + str(2.5) + \" g2=\" + str(1000000.0) + \" g3=\" + str(0.001) + \"\\n\" +" +
+  "\"bool=\" + str([1 == 1][0]) + \"\\n\" +" +
+  "\"ch=\" + str(\"ab\"[0]) + \"\\n\" +" +
+  "put('A') + \"\\n\" else \"bad\\n\")\n"
 main = os.writeFile("/tmp/ham_boot_emit_rtstr.ll", compile(src, "main"))
