@@ -50,7 +50,7 @@ st0 = { out = [], outP = [], counter = 0, numGlobals = 0, globals = "",
         hasScanf = false, hasScanfInt = false, hasRand = false,
         funcs = [], fnCounter = 0, cloCounter = 0, envCounter = 0,
         envs = [[{ id = 0, items = [], parent = 0 - 1 }]],
-        compiled = [], lazy = [], curLabel = "entry" }
+        compiled = [], lazy = [], curLabel = "entry", icallDepth = 0 }
 
 // 小数组直接拼接（仅用于 ≤64 行的待并入缓冲）
 joinFlat = arr => Array.fold(arr, "", (a, s) => a + s)
@@ -1191,7 +1191,12 @@ callValue = (st, fn, args) =>
     (if (Array.length(fn.params) != Array.length(args))
        { st = stEmit(st, "; ERROR: 参数数量不匹配"), v = emptyV }
      else if (anySymbolic(args)) compileCall(st, fn, args)
-     else interpretCall(st, fn, args))
+     // 编译期常量展开（interpretCall）嵌套预算：条件依赖符号值的递归函数
+     // 在编译期展开永不触底（基例条件是符号），超预算回退为运行时调用
+     else if (st.icallDepth > 40) compileCall(st, fn, args)
+     else
+       let { r = interpretCall(st <| {icallDepth = st.icallDepth + 1}, fn, args) } in
+       { st = r.st <| {icallDepth = st.icallDepth}, v = r.v })
   else { st = stEmit(st, "; ERROR: 调用非函数"), v = emptyV }
 
 // ---- 表达式求值（兼编译期建图）----
