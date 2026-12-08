@@ -151,6 +151,8 @@ needLibc = st =>
                 decls = st.decls +
                   "declare ptr @malloc(i64)\n" +
                   "declare void @free(ptr)\n" +
+                  "declare ptr @memcpy(ptr, ptr, i64)\n" +
+                  "declare i32 @memcmp(ptr, ptr, i64)\n" +
                   "declare i64 @write(i32, ptr, i64)\n" +
                   "declare i64 @read(i32, ptr, i64)\n" +
                   "declare void @exit(i32)\n" })
@@ -452,6 +454,24 @@ findItem <- (items, name, i) =>
   else if (items[i].name == name) items[i].value
   else findItem(items, name, i - 1)
 
+// 运行时函数的 HAM 化入口：env 0 查到 runtime.ham 实现（含 lazy 表）则走
+// 正常 callValue（装箱实参、统一 ABI、自动特化）；查不到回退 legacy shim 调用
+rtLookup = (st, name) =>
+  let { v = envLookup(st, 0, name) } in
+  if (v == {})
+    let { r = lookupLazy(st, name) } in
+    if (r.v == {}) { st = r.st, v = emptyV, ok = false }
+    else { st = r.st, v = r.v, ok = true }
+  else { st = st, v = v, ok = true }
+
+// 装箱实参调 runtime.ham 函数，结果按需要拆箱（调用方保证该函数不返回 {}）
+rtCallUnboxPtr = (st, fnv, boxedArgs) =>
+  let { c = callValue(st, fnv, Array.map(boxedArgs, b => hvalV(b.text))) } in
+  let { bx = box(c.st, c.v) } in
+  let { p = stEmitVal(bx.st, "extractvalue %HamValue " + bx.text + ", 1") } in
+  let { q = stEmitVal(p.st, "inttoptr i64 " + p.name + " to ptr") } in
+  { st = q.st, v = q.name }
+
 envLookup <- (st, id, name) =>
   let { e = envGet(st, id) } in
   let { v = findItem(e.items, name, Array.length(e.items) - 1) } in
@@ -643,10 +663,18 @@ emitStrConcat = (st, l, r) =>
   else if (member(l.tag, ["comb", "hcomb", "empty"]) || member(r.tag, ["comb", "hcomb", "empty"]))
     { st = st, v = emptyV }
   else
-    let { lh = strToHPtr(st, l) } in
-    let { rh = strToHPtr(lh.st, r) } in
-    let { c = stEmitVal(rh.st, "call ptr @ham_str_concat(ptr " + lh.text + ", ptr " + rh.text + ")") } in
-    { st = c.st, v = hstrV(c.name) }
+    let { f = rtLookup(st, "rtStrConcat") } in
+    if (f.ok)
+      // runtime.ham 实现：装箱两侧 → callValue（统一 ABI）→ 拆回 hstr 指针
+      let { bl = box(f.st, l) } in
+      let { br = box(bl.st, r) } in
+      let { q = rtCallUnboxPtr(br.st, f.v, [bl, br]) } in
+      { st = q.st, v = hstrV(q.v) }
+    else
+      let { lh = strToHPtr(f.st, l) } in
+      let { rh = strToHPtr(lh.st, r) } in
+      let { c = stEmitVal(rh.st, "call ptr @ham_str_concat(ptr " + lh.text + ", ptr " + rh.text + ")") } in
+      { st = c.st, v = hstrV(c.name) }
 
 // 下标越界检查：失败分支 ham_trap + unreachable，成功分支继续
 stBoundsCheck = (st, idx, len) =>
@@ -1018,6 +1046,7 @@ unsafeToken = () => combV([
   { key = "tag", value = nativeV("uTag", {}) },
   { key = "payload", value = nativeV("uPayload", {}) },
   { key = "mk", value = nativeV("uMk", {}) },
+  { key = "mkT", value = nativeV("uMkT", {}) },
   { key = "malloc", value = nativeV("uMalloc", {}) },
   { key = "free", value = nativeV("uFree", {}) },
   { key = "load", value = nativeV("uLoad", {}) },
@@ -1026,6 +1055,8 @@ unsafeToken = () => combV([
   { key = "store", value = nativeV("uStore", {}) },
   { key = "store32", value = nativeV("uStore32", {}) },
   { key = "store8", value = nativeV("uStore8", {}) },
+  { key = "memcpy", value = nativeV("uMemcpy", {}) },
+  { key = "memcmp", value = nativeV("uMemcmp", {}) },
   { key = "write", value = nativeV("uWrite", {}) },
   { key = "read", value = nativeV("uRead", {}) },
   { key = "exit", value = nativeV("uExit", {}) }])
@@ -1188,6 +1219,36 @@ callNative = (st, f, args) =>
     let { v1 = stEmitVal(tr.st, "insertvalue %HamValue undef, i32 " + tr.name + ", 0") } in
     let { v2 = stEmitVal(v1.st, "insertvalue %HamValue " + v1.name + ", i64 " + p0.text + ", 1") } in
     { st = v2.st, v = hvalV(v2.name) }
+  else if (f.name == "uMkT")
+    // 携带 token 依赖的 mk：副作用链并入返回值（防止末尾 store 被惰性丢弃）
+    let { tok = uI64(needHcTypes(st), args[0], "mkT") } in
+    let { t0 = uI64(tok.st, args[1], "mkT") } in
+    let { p0 = uI64(t0.st, args[2], "mkT") } in
+    let { tr = stEmitVal(p0.st, "trunc i64 " + t0.text + " to i32") } in
+    let { v1 = stEmitVal(tr.st, "insertvalue %HamValue undef, i32 " + tr.name + ", 0") } in
+    let { v2 = stEmitVal(v1.st, "insertvalue %HamValue " + v1.name + ", i64 " + p0.text + ", 1") } in
+    let { d = stEmitVal(v2.st, "add i64 " + tok.text + ", 0") } in
+    { st = d.st, v = hvalV(v2.name) }
+  else if (f.name == "uMemcpy")
+    let { tok = uI64(st, args[0], "memcpy") } in
+    let { dst = uI64(tok.st, args[1], "memcpy") } in
+    let { src = uI64(dst.st, args[2], "memcpy") } in
+    let { n = uI64(src.st, args[3], "memcpy") } in
+    let { dp = stEmitVal(needLibc(n.st), "inttoptr i64 " + dst.text + " to ptr") } in
+    let { sp = stEmitVal(dp.st, "inttoptr i64 " + src.text + " to ptr") } in
+    let { r = stEmitVal(sp.st, "call ptr @memcpy(ptr " + dp.name + ", ptr " + sp.name +
+                        ", i64 " + n.text + ")") } in
+    uBump(r.st, tok.text)
+  else if (f.name == "uMemcmp")
+    let { a = uI64(st, args[0], "memcmp") } in
+    let { b = uI64(a.st, args[1], "memcmp") } in
+    let { n = uI64(b.st, args[2], "memcmp") } in
+    let { ap = stEmitVal(needLibc(n.st), "inttoptr i64 " + a.text + " to ptr") } in
+    let { bp = stEmitVal(ap.st, "inttoptr i64 " + b.text + " to ptr") } in
+    let { r = stEmitVal(bp.st, "call i32 @memcmp(ptr " + ap.name + ", ptr " + bp.name +
+                        ", i64 " + n.text + ")") } in
+    let { z = stEmitVal(r.st, "sext i32 " + r.name + " to i64") } in
+    { st = z.st, v = opndV(z.name, "i64") }
   else if (f.name == "uMalloc")
     let { n = uI64(st, args[0], "malloc") } in
     let { r = stEmitVal(needLibc(n.st), "call ptr @malloc(i64 " + n.text + ")") } in

@@ -1,0 +1,44 @@
+// runtime.ham —— HAM 实现的运行时（无垫片计划的主体）
+// 受限风格：仅 Int/Bool/装箱值 + Unsafe 內建 + 递归；禁用会下调到运行时的
+// 库函数（Array.map/fold、字符串 + 等）——调用图必须终止于 Unsafe 內建
+//
+// 表示层约定（与 emit.ham 发射一致）：
+//   HamValue  = { i32 tag, i64 payload }（经 u.tag/u.payload/u.mk 访问）
+//   HamString = { i64 len @0, ptr bytes @8 }，bytes 指向 len+1 字节（含 \0）
+//   HamArray  = { i64 len @0, ptr slots @8 }，slots 为 HamValue[16B]/元
+//   HamComb   = { i64 nslots @0, ptr slots @8, ptr keys @16 }
+//
+// 全部被调函数按统一 ABI（%HamValue 进/出）特化编译；tag 编号：
+//   0 Empty, 1 Int, 2 Float, 3 Char, 4 Bool, 5 String, 6 Array, 7 Comb, 8 Closure, 9 Thunk
+
+{ u } = import("unsafe")
+
+// rtStrConcat(a, b)：a、b 为装箱字符串（tag 5），返回装箱新字符串
+rtStrConcat <- (a, b) =>
+  let { pa = u.payload(a) } in
+  let { pb = u.payload(b) } in
+  let { la = u.load(pa) } in
+  let { lb = u.load(pb) } in
+  let { ba = u.load(pa + 8) } in
+  let { bb = u.load(pb + 8) } in
+  let { n = la + lb } in
+  let { hs = u.malloc(16) } in
+  let { bytes = u.malloc(n + 1) } in
+  let { t1 = u.store(u.begin, hs, n) } in
+  let { t2 = u.store(t1, hs + 8, bytes) } in
+  let { t3 = u.memcpy(t2, bytes, ba, la) } in
+  let { t4 = u.memcpy(t3, bytes + la, bb, lb) } in
+  let { t5 = u.store8(t4, bytes + n, 0) } in
+  u.mkT(t5, 5, hs)
+
+// rtStrEq(a, b)：装箱字符串按内容判等，返回装箱 Bool（tag 4）
+rtStrEq <- (a, b) =>
+  let { pa = u.payload(a) } in
+  let { pb = u.payload(b) } in
+  let { la = u.load(pa) } in
+  let { lb = u.load(pb) } in
+  if (la != lb) u.mk(4, 0)
+  else
+    let { ba = u.load(pa + 8) } in
+    let { bb = u.load(pb + 8) } in
+    u.mk(4, if (u.memcmp(ba, bb, la) == 0) 1 else 0)

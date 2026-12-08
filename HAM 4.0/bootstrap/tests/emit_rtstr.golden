@@ -1,0 +1,336 @@
+isDigit = <function>
+isAlpha = <function>
+isAlnum = <function>
+isHSpace = <function>
+member = <function>
+substr = <function>
+scanIdent = <function>
+scanNumber = <function>
+scanInt = <function>
+escapeOf = <function>
+scanString = <function>
+scanChar = <function>
+skipComment = <function>
+ops4 = ["...."]
+ops3 = ["<=>", "..."]
+ops2 = ["<-", "<|", "|>", "<~", "->", "=>", "<=", ">=", "==", "!=", "&&", "||"]
+ops1 = ["+", "-", "*", "/", "%", "<", ">", "=", ".", ",", "(", ")", "{", "}", "[", "]", "$", "`", "!", "~", "|", "&", ":", "#"]
+matchOp = <function>
+tok = <function>
+pushTok = <function>
+lex = <function>
+tokenize = <function>
+kws = ["if", "else", "let", "in", "where", "is", "isnt", "as", "subseteq", "subset"]
+peekTok = <function>
+skipNls = <function>
+binOpText = <function>
+prec = <function>
+isRightAssocOp = <function>
+binLoop = <function>
+parseBinary = <function>
+parseUnary = <function>
+parsePostfixEntry = <function>
+parsePostfix = <function>
+parseArgList = <function>
+argsLoop = <function>
+scanKeys = <function>
+paramOne = <function>
+tryParams = <function>
+paramFinish = <function>
+tryLambda = <function>
+parseIf = <function>
+parseLet = <function>
+parseBrace = <function>
+braceElems = <function>
+braceNext = <function>
+parseArrayLit = <function>
+arrayElems = <function>
+parsePrimaryRaw = <function>
+parseDecl = <function>
+parseProgram = <function>
+parse = <function>
+joinNodes = <function>
+joinNames = <function>
+showParam = <function>
+showParams = <function>
+showBind = <function>
+showBinds = <function>
+showField = <function>
+showFields = <function>
+showDecl = <function>
+showDecls = <function>
+showAst = <function>
+opndV = <function>
+strcV = <function>
+charcV = <function>
+emptyV = { tag = "empty" }
+combV = <function>
+nativeV = <function>
+closV = <function>
+hstrV = <function>
+harrV = <function>
+hvalV = <function>
+hcombV = <function>
+st0 = { out = [], outP = [], counter = 0, numGlobals = 0, globalsA = [], globalsP = [], types = "", hasRuntime = false, hasTypes = false, hasLibc = false, decls = "", hasPrintf = false, hasScanfDecl = false, hasScanf = false, hasScanfInt = false, hasRand = false, funcs = [], fnCounter = 0, cloCounter = 0, envCounter = 0, envs = [[{ id = 0, items = [], parent = -1 }]], compiled = [], lazy = [], curLabel = "entry", icallDepth = 0, icallAncestors = [], preDesc = [] }
+joinFlat = <function>
+pushLine = <function>
+pushGlobal = <function>
+mergePairs = <function>
+balJoin = <function>
+harvest = <function>
+stEmit = <function>
+stFresh = <function>
+stFreshLabel = <function>
+stEmitVal = <function>
+stBeginBlock = <function>
+stBr = <function>
+ensureScanfDecl = <function>
+needPrintf = <function>
+needScanf = <function>
+needScanfInt = <function>
+needRand = <function>
+needHcTypes = <function>
+needLibc = <function>
+needRuntime = <function>
+escChar = <function>
+escapeIr = <function>
+addGlobalString = <function>
+addGlobalHString = <function>
+constHvInit = <function>
+constCombInit = <function>
+addGlobalHArray = <function>
+strToHPtr = <function>
+boxLit = <function>
+boxPtr = <function>
+box = <function>
+unboxFromHv = <function>
+isScalarDesc = <function>
+isDescComb = <function>
+strArrEq = <function>
+descArrEq = <function>
+descEq = <function>
+descTysText = <function>
+descTextD = <function>
+descTysTextD = <function>
+descText = <function>
+unboxDesc = <function>
+envBlock = 64
+envBlockOf = <function>
+envGet = <function>
+envDefine = <function>
+findItem = <function>
+rtLookup = <function>
+rtCallUnboxPtr = <function>
+envLookup = <function>
+envNew = <function>
+addGlobalHComb = <function>
+combFind = <function>
+combSet = <function>
+addKeysGlobalAcc = <function>
+addKeysGlobal = <function>
+materializeComb = <function>
+combKeyIdx = <function>
+ensureHcomb = <function>
+overridePlan = <function>
+appendNew = <function>
+fillOverride = <function>
+emitCombOverride = <function>
+isLitNum = <function>
+vToOpnd = <function>
+promote = <function>
+isStrLit = <function>
+isStrLikeV = <function>
+litText = <function>
+emitStrConcat = <function>
+stBoundsCheck = <function>
+emitCoerce = <function>
+arrLenOpnd = <function>
+emitArrayAt = <function>
+emitStrAt = <function>
+arrayConcatV = <function>
+vElemTyD = <function>
+vElemTy = <function>
+elemUnify = <function>
+descMerge = <function>
+descMergeArr = <function>
+elemUnifyTy = <function>
+fillSlots = <function>
+isConstNode = <function>
+buildThunk = <function>
+lazySlotSrc = <function>
+fillLazySlots = <function>
+tryConstArray = <function>
+evalArrayLit = <function>
+arithInstr = <function>
+arithOpCode = <function>
+cmpOpCode = <function>
+emitDynArith = <function>
+emitArith = <function>
+cmpPred = <function>
+emitCompare = <function>
+condToI1 = <function>
+emitLogic = <function>
+emitPrint = <function>
+emitPrintOpnd = <function>
+advanceToken = <function>
+osToken = <function>
+unsafeToken = <function>
+uI64 = <function>
+uRaw = <function>
+uBump = <function>
+callNative = <function>
+anySymbolic = <function>
+argsToOpnds = <function>
+bindParams = <function>
+interpretCall = <function>
+catNameToTy = <function>
+catNameToRetDesc = <function>
+findCompiled = <function>
+emitFnCall = <function>
+paramDeclsText = <function>
+vSig = <function>
+sigOf = <function>
+compileCall = <function>
+capIsCompileTime = <function>
+checkRuntimeCaps = <function>
+lookupPre = <function>
+compileNewFn = <function>
+vDescOf = <function>
+descToV = <function>
+retDescOf = <function>
+bindFnParams = <function>
+finishFn = <function>
+fvIdent = <function>
+fvList = <function>
+fvCombBinds = <function>
+combBindKeys = <function>
+paramBound = <function>
+fvOf = <function>
+capIsSafe = <function>
+resolveCaps = <function>
+bindCaps = <function>
+bindBoxedParams = <function>
+checkFoldTy = <function>
+compileClosureFn = <function>
+compileClosureNew = <function>
+buildClosure = <function>
+arrHOF = <function>
+finishHOF = <function>
+callValue = <function>
+evalIf = <function>
+branchIf = <function>
+evalCombLit = <function>
+evalBinds = <function>
+bindComb = <function>
+declMatches = <function>
+lastDeclIdx = <function>
+dropIdx = <function>
+lookupLazy = <function>
+bindPattern = <function>
+evalBinary = <function>
+isCharV = <function>
+emitEq = <function>
+hvEqEmpty = <function>
+evalE = <function>
+evalArgs = <function>
+evalNot = <function>
+evalNeg = <function>
+emitDynProj = <function>
+evalProject = <function>
+runCompile = <function>
+compile = <function>
+assemble = <function>
+os = { output = <native>, input = <native>, inputInt = <native>, random = <native>, readFile = <native>, writeFile = <native>, value = {} }
+rt = "// runtime.ham —— HAM 实现的运行时（无垫片计划的主体）
+// 受限风格：仅 Int/Bool/装箱值 + Unsafe 內建 + 递归；禁用会下调到运行时的
+// 库函数（Array.map/fold、字符串 + 等）——调用图必须终止于 Unsafe 內建
+//
+// 表示层约定（与 emit.ham 发射一致）：
+//   HamValue  = { i32 tag, i64 payload }（经 u.tag/u.payload/u.mk 访问）
+//   HamString = { i64 len @0, ptr bytes @8 }，bytes 指向 len+1 字节（含 \0）
+//   HamArray  = { i64 len @0, ptr slots @8 }，slots 为 HamValue[16B]/元
+//   HamComb   = { i64 nslots @0, ptr slots @8, ptr keys @16 }
+//
+// 全部被调函数按统一 ABI（%HamValue 进/出）特化编译；tag 编号：
+//   0 Empty, 1 Int, 2 Float, 3 Char, 4 Bool, 5 String, 6 Array, 7 Comb, 8 Closure, 9 Thunk
+
+{ u } = import("unsafe")
+
+// rtStrConcat(a, b)：a、b 为装箱字符串（tag 5），返回装箱新字符串
+rtStrConcat <- (a, b) =>
+  let { pa = u.payload(a) } in
+  let { pb = u.payload(b) } in
+  let { la = u.load(pa) } in
+  let { lb = u.load(pb) } in
+  let { ba = u.load(pa + 8) } in
+  let { bb = u.load(pb + 8) } in
+  let { n = la + lb } in
+  let { hs = u.malloc(16) } in
+  let { bytes = u.malloc(n + 1) } in
+  let { t1 = u.store(u.begin, hs, n) } in
+  let { t2 = u.store(t1, hs + 8, bytes) } in
+  let { t3 = u.memcpy(t2, bytes, ba, la) } in
+  let { t4 = u.memcpy(t3, bytes + la, bb, lb) } in
+  let { t5 = u.store8(t4, bytes + n, 0) } in
+  u.mkT(t5, 5, hs)
+
+// rtStrEq(a, b)：装箱字符串按内容判等，返回装箱 Bool（tag 4）
+rtStrEq <- (a, b) =>
+  let { pa = u.payload(a) } in
+  let { pb = u.payload(b) } in
+  let { la = u.load(pa) } in
+  let { lb = u.load(pb) } in
+  if (la != lb) u.mk(4, 0)
+  else
+    let { ba = u.load(pa + 8) } in
+    let { bb = u.load(pb + 8) } in
+    u.mk(4, if (u.memcmp(ba, bb, la) == 0) 1 else 0)
+"
+src = "// runtime.ham —— HAM 实现的运行时（无垫片计划的主体）
+// 受限风格：仅 Int/Bool/装箱值 + Unsafe 內建 + 递归；禁用会下调到运行时的
+// 库函数（Array.map/fold、字符串 + 等）——调用图必须终止于 Unsafe 內建
+//
+// 表示层约定（与 emit.ham 发射一致）：
+//   HamValue  = { i32 tag, i64 payload }（经 u.tag/u.payload/u.mk 访问）
+//   HamString = { i64 len @0, ptr bytes @8 }，bytes 指向 len+1 字节（含 \0）
+//   HamArray  = { i64 len @0, ptr slots @8 }，slots 为 HamValue[16B]/元
+//   HamComb   = { i64 nslots @0, ptr slots @8, ptr keys @16 }
+//
+// 全部被调函数按统一 ABI（%HamValue 进/出）特化编译；tag 编号：
+//   0 Empty, 1 Int, 2 Float, 3 Char, 4 Bool, 5 String, 6 Array, 7 Comb, 8 Closure, 9 Thunk
+
+{ u } = import("unsafe")
+
+// rtStrConcat(a, b)：a、b 为装箱字符串（tag 5），返回装箱新字符串
+rtStrConcat <- (a, b) =>
+  let { pa = u.payload(a) } in
+  let { pb = u.payload(b) } in
+  let { la = u.load(pa) } in
+  let { lb = u.load(pb) } in
+  let { ba = u.load(pa + 8) } in
+  let { bb = u.load(pb + 8) } in
+  let { n = la + lb } in
+  let { hs = u.malloc(16) } in
+  let { bytes = u.malloc(n + 1) } in
+  let { t1 = u.store(u.begin, hs, n) } in
+  let { t2 = u.store(t1, hs + 8, bytes) } in
+  let { t3 = u.memcpy(t2, bytes, ba, la) } in
+  let { t4 = u.memcpy(t3, bytes + la, bb, lb) } in
+  let { t5 = u.store8(t4, bytes + n, 0) } in
+  u.mkT(t5, 5, hs)
+
+// rtStrEq(a, b)：装箱字符串按内容判等，返回装箱 Bool（tag 4）
+rtStrEq <- (a, b) =>
+  let { pa = u.payload(a) } in
+  let { pb = u.payload(b) } in
+  let { la = u.load(pa) } in
+  let { lb = u.load(pb) } in
+  if (la != lb) u.mk(4, 0)
+  else
+    let { ba = u.load(pa + 8) } in
+    let { bb = u.load(pb + 8) } in
+    u.mk(4, if (u.memcmp(ba, bb, la) == 0) 1 else 0)
+{ os } = import("os")
+main = os.output("n=" + str(40 + 2) + "\n")
+"
+main = { output = <native>, input = <native>, inputInt = <native>, random = <native>, readFile = <native>, writeFile = <native>, value = {} }

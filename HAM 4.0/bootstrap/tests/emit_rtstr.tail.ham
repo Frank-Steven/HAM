@@ -1,0 +1,5 @@
+// runtime-in-unit 对拍：strc+hstr 拼接改走 runtime.ham 的 rtStrConcat（HAM 实现）
+{ os } = import("os")
+rt = os.readFile("runtime.ham").value
+src = rt + "{ os } = import(\"os\")\nmain = os.output(\"n=\" + str(40 + 2) + \"\\n\")\n"
+main = os.writeFile("/tmp/ham_boot_emit_rtstr.ll", compile(src, "main"))
