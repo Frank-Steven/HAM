@@ -121,6 +121,9 @@ envDefine = <function>
 findItem = <function>
 rtLookup = <function>
 rtCallUnboxPtr = <function>
+emitArrayNew = <function>
+emitCombNewk = <function>
+emitRtToStr = <function>
 envLookup = <function>
 envNew = <function>
 addGlobalHComb = <function>
@@ -285,6 +288,94 @@ rtStrEq <- (a, b) =>
     let { ba = u.load(pa + 8) } in
     let { bb = u.load(pb + 8) } in
     u.mk(4, if (u.memcmp(ba, bb, la) == 0) 1 else 0)
+
+// rtArrayNew(nb)：装箱 Int 槽位数 → 装箱 HamArray（tag 6）
+// （对齐 ham_array_new：槽位区至少 1 元；调用点均传编译期非负长度，不做负值检查）
+rtArrayNew <- (nb) =>
+  let { n = u.payload(nb) } in
+  let { ha = u.malloc(16) } in
+  let { slots = u.malloc((if (n > 0) n else 1) * 16) } in
+  let { t1 = u.store(u.begin, ha, n) } in
+  let { t2 = u.store(t1, ha + 8, slots) } in
+  u.mkT(t2, 6, ha)
+
+// rtArrayConcat(a, b)：装箱数组拼接（memcpy 两段槽位区）
+rtArrayConcat <- (a, b) =>
+  let { pa = u.payload(a) } in
+  let { pb = u.payload(b) } in
+  let { la = u.load(pa) } in
+  let { lb = u.load(pb) } in
+  let { sa = u.load(pa + 8) } in
+  let { sb = u.load(pb + 8) } in
+  let { n = la + lb } in
+  let { ha = u.malloc(16) } in
+  let { slots = u.malloc((if (n > 0) n else 1) * 16) } in
+  let { t1 = u.store(u.begin, ha, n) } in
+  let { t2 = u.store(t1, ha + 8, slots) } in
+  let { t3 = u.memcpy(t2, slots, sa, la * 16) } in
+  let { t4 = u.memcpy(t3, slots + la * 16, sb, lb * 16) } in
+  u.mkT(t4, 6, ha)
+
+// rtCombNewk(nb, kb)：装箱 Int 槽位数 + 装箱 Int 键表指针 → 装箱 HamComb（tag 7）
+rtCombNewk <- (nb, kb) =>
+  let { n = u.payload(nb) } in
+  let { keys = u.payload(kb) } in
+  let { hc = u.malloc(24) } in
+  let { slots = u.malloc((if (n > 0) n else 1) * 16) } in
+  let { t1 = u.store(u.begin, hc, n) } in
+  let { t2 = u.store(t1, hc + 8, slots) } in
+  let { t3 = u.store(t2, hc + 16, keys) } in
+  u.mkT(t3, 7, hc)
+
+// rtClosureNew(fb, eb)：装箱 Int 函数指针 + 装箱 Int 环境指针 → 装箱 HamClosure（tag 8）
+rtClosureNew <- (fb, eb) =>
+  let { fn = u.payload(fb) } in
+  let { env = u.payload(eb) } in
+  let { hc = u.malloc(16) } in
+  let { t1 = u.store(u.begin, hc, fn) } in
+  let { t2 = u.store(t1, hc + 8, env) } in
+  u.mkT(t2, 8, hc)
+
+// rtCharToStr(cb)：装箱 Int 字符码 → 装箱 HamString（len 1 + \0）
+rtCharToStr <- (cb) =>
+  let { c = u.payload(cb) } in
+  let { hs = u.malloc(16) } in
+  let { bytes = u.malloc(2) } in
+  let { t1 = u.store(u.begin, hs, 1) } in
+  let { t2 = u.store(t1, hs + 8, bytes) } in
+  let { t3 = u.store8(t2, bytes, c) } in
+  let { t4 = u.store8(t3, bytes + 1, 0) } in
+  u.mkT(t4, 5, hs)
+
+// 非正整数的十进制长度（x <= 0 按负值累积，INT_MIN 安全；0 得 1）
+// （递归函数必须标注 -> Int：否则 phi 统一装箱、返回描述符为空，
+//   调用点拿到 hval，Unsafe 数值参数报错）
+rtNegLen <- (x: Int, n: Int) -> Int =>
+  if (x > 0 - 10) n + 1
+  else rtNegLen((x - (x % 10)) / 10, n + 1)
+
+// 非正整数数位从 buf+pos 向前写入；token 穿线返回（递归深度 ≤ 20）
+rtNegDigits <- (tok: Int, buf: Int, x: Int, pos: Int) -> Int =>
+  let { r = x % 10 } in
+  let { t1 = u.store8(tok, buf + pos, 48 - r) } in
+  if (x > 0 - 10) t1
+  else rtNegDigits(t1, buf, (x - r) / 10, pos - 1)
+
+// rtIntToStr(xb)：装箱 Int → 装箱 HamString（手写 %lld 等价；规避 snprintf）
+rtIntToStr <- (xb) =>
+  let { x = u.payload(xb) } in
+  let { neg = x < 0 } in
+  let { m = if (neg) x else 0 - x } in
+  let { digits = rtNegLen(m, 0) } in
+  let { len = if (neg) digits + 1 else digits } in
+  let { hs = u.malloc(16) } in
+  let { bytes = u.malloc(len + 1) } in
+  let { t1 = u.store(u.begin, hs, len) } in
+  let { t2 = u.store(t1, hs + 8, bytes) } in
+  let { t3 = if (neg) u.store8(t2, bytes, 45) else t2 } in
+  let { t4 = rtNegDigits(t3, bytes, m, len - 1) } in
+  let { t5 = u.store8(t4, bytes + len, 0) } in
+  u.mkT(t5, 5, hs)
 "
 src = "// runtime.ham —— HAM 实现的运行时（无垫片计划的主体）
 // 受限风格：仅 Int/Bool/装箱值 + Unsafe 內建 + 递归；禁用会下调到运行时的
@@ -330,7 +421,97 @@ rtStrEq <- (a, b) =>
     let { ba = u.load(pa + 8) } in
     let { bb = u.load(pb + 8) } in
     u.mk(4, if (u.memcmp(ba, bb, la) == 0) 1 else 0)
+
+// rtArrayNew(nb)：装箱 Int 槽位数 → 装箱 HamArray（tag 6）
+// （对齐 ham_array_new：槽位区至少 1 元；调用点均传编译期非负长度，不做负值检查）
+rtArrayNew <- (nb) =>
+  let { n = u.payload(nb) } in
+  let { ha = u.malloc(16) } in
+  let { slots = u.malloc((if (n > 0) n else 1) * 16) } in
+  let { t1 = u.store(u.begin, ha, n) } in
+  let { t2 = u.store(t1, ha + 8, slots) } in
+  u.mkT(t2, 6, ha)
+
+// rtArrayConcat(a, b)：装箱数组拼接（memcpy 两段槽位区）
+rtArrayConcat <- (a, b) =>
+  let { pa = u.payload(a) } in
+  let { pb = u.payload(b) } in
+  let { la = u.load(pa) } in
+  let { lb = u.load(pb) } in
+  let { sa = u.load(pa + 8) } in
+  let { sb = u.load(pb + 8) } in
+  let { n = la + lb } in
+  let { ha = u.malloc(16) } in
+  let { slots = u.malloc((if (n > 0) n else 1) * 16) } in
+  let { t1 = u.store(u.begin, ha, n) } in
+  let { t2 = u.store(t1, ha + 8, slots) } in
+  let { t3 = u.memcpy(t2, slots, sa, la * 16) } in
+  let { t4 = u.memcpy(t3, slots + la * 16, sb, lb * 16) } in
+  u.mkT(t4, 6, ha)
+
+// rtCombNewk(nb, kb)：装箱 Int 槽位数 + 装箱 Int 键表指针 → 装箱 HamComb（tag 7）
+rtCombNewk <- (nb, kb) =>
+  let { n = u.payload(nb) } in
+  let { keys = u.payload(kb) } in
+  let { hc = u.malloc(24) } in
+  let { slots = u.malloc((if (n > 0) n else 1) * 16) } in
+  let { t1 = u.store(u.begin, hc, n) } in
+  let { t2 = u.store(t1, hc + 8, slots) } in
+  let { t3 = u.store(t2, hc + 16, keys) } in
+  u.mkT(t3, 7, hc)
+
+// rtClosureNew(fb, eb)：装箱 Int 函数指针 + 装箱 Int 环境指针 → 装箱 HamClosure（tag 8）
+rtClosureNew <- (fb, eb) =>
+  let { fn = u.payload(fb) } in
+  let { env = u.payload(eb) } in
+  let { hc = u.malloc(16) } in
+  let { t1 = u.store(u.begin, hc, fn) } in
+  let { t2 = u.store(t1, hc + 8, env) } in
+  u.mkT(t2, 8, hc)
+
+// rtCharToStr(cb)：装箱 Int 字符码 → 装箱 HamString（len 1 + \0）
+rtCharToStr <- (cb) =>
+  let { c = u.payload(cb) } in
+  let { hs = u.malloc(16) } in
+  let { bytes = u.malloc(2) } in
+  let { t1 = u.store(u.begin, hs, 1) } in
+  let { t2 = u.store(t1, hs + 8, bytes) } in
+  let { t3 = u.store8(t2, bytes, c) } in
+  let { t4 = u.store8(t3, bytes + 1, 0) } in
+  u.mkT(t4, 5, hs)
+
+// 非正整数的十进制长度（x <= 0 按负值累积，INT_MIN 安全；0 得 1）
+// （递归函数必须标注 -> Int：否则 phi 统一装箱、返回描述符为空，
+//   调用点拿到 hval，Unsafe 数值参数报错）
+rtNegLen <- (x: Int, n: Int) -> Int =>
+  if (x > 0 - 10) n + 1
+  else rtNegLen((x - (x % 10)) / 10, n + 1)
+
+// 非正整数数位从 buf+pos 向前写入；token 穿线返回（递归深度 ≤ 20）
+rtNegDigits <- (tok: Int, buf: Int, x: Int, pos: Int) -> Int =>
+  let { r = x % 10 } in
+  let { t1 = u.store8(tok, buf + pos, 48 - r) } in
+  if (x > 0 - 10) t1
+  else rtNegDigits(t1, buf, (x - r) / 10, pos - 1)
+
+// rtIntToStr(xb)：装箱 Int → 装箱 HamString（手写 %lld 等价；规避 snprintf）
+rtIntToStr <- (xb) =>
+  let { x = u.payload(xb) } in
+  let { neg = x < 0 } in
+  let { m = if (neg) x else 0 - x } in
+  let { digits = rtNegLen(m, 0) } in
+  let { len = if (neg) digits + 1 else digits } in
+  let { hs = u.malloc(16) } in
+  let { bytes = u.malloc(len + 1) } in
+  let { t1 = u.store(u.begin, hs, len) } in
+  let { t2 = u.store(t1, hs + 8, bytes) } in
+  let { t3 = if (neg) u.store8(t2, bytes, 45) else t2 } in
+  let { t4 = rtNegDigits(t3, bytes, m, len - 1) } in
+  let { t5 = u.store8(t4, bytes + len, 0) } in
+  u.mkT(t5, 5, hs)
 { os } = import("os")
-main = os.output("n=" + str(40 + 2) + "\n")
+put = (c: Char) -> String => "c:" + c
+pick = p => p.x + p.y
+main = os.output("n=" + str(40 + 2) + "\n" +"neg=" + str(0 - 42) + " zero=" + str(0) + "\n" +"len=" + str(Array.length([1, 2] + [3])) + "\n" +"lazy=" + str(Array.length([1, 2, 2 + 1])) + "\n" +"comb=" + str(pick({ x = 4, y = 5 })) + "\n" +"map=" + str(Array.length(Array.map([1, 2, 3], x => x * 2))) + "\n" +put('A') + "\n")
 "
 main = { output = <native>, input = <native>, inputInt = <native>, random = <native>, readFile = <native>, writeFile = <native>, value = {} }

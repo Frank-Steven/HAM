@@ -1,5 +1,17 @@
-// runtime-in-unit 对拍：strc+hstr 拼接改走 runtime.ham 的 rtStrConcat（HAM 实现）
+// runtime-in-unit 对拍：分配与容器调用点翻转 runtime.ham（HAM 实现）
+// 覆盖：rtStrConcat / rtIntToStr（含负值与零）/ rtCharToStr /
+//       rtArrayNew（惰性槽位与闭包环境）/ rtArrayConcat / rtCombNewk / rtClosureNew
 { os } = import("os")
 rt = os.readFile("runtime.ham").value
-src = rt + "{ os } = import(\"os\")\nmain = os.output(\"n=\" + str(40 + 2) + \"\\n\")\n"
+src = rt + "{ os } = import(\"os\")\n" +
+  "put = (c: Char) -> String => \"c:\" + c\n" +
+  "pick = p => p.x + p.y\n" +
+  "main = os.output(" +
+  "\"n=\" + str(40 + 2) + \"\\n\" +" +
+  "\"neg=\" + str(0 - 42) + \" zero=\" + str(0) + \"\\n\" +" +
+  "\"len=\" + str(Array.length([1, 2] + [3])) + \"\\n\" +" +
+  "\"lazy=\" + str(Array.length([1, 2, 2 + 1])) + \"\\n\" +" +
+  "\"comb=\" + str(pick({ x = 4, y = 5 })) + \"\\n\" +" +
+  "\"map=\" + str(Array.length(Array.map([1, 2, 3], x => x * 2))) + \"\\n\" +" +
+  "put('A') + \"\\n\")\n"
 main = os.writeFile("/tmp/ham_boot_emit_rtstr.ll", compile(src, "main"))
