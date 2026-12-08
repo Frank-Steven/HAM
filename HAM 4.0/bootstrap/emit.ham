@@ -50,7 +50,8 @@ st0 = { out = [], outP = [], counter = 0, numGlobals = 0, globals = "",
         hasScanf = false, hasScanfInt = false, hasRand = false,
         funcs = [], fnCounter = 0, cloCounter = 0, envCounter = 0,
         envs = [[{ id = 0, items = [], parent = 0 - 1 }]],
-        compiled = [], lazy = [], curLabel = "entry", icallDepth = 0 }
+        compiled = [], lazy = [], curLabel = "entry", icallDepth = 0,
+        icallAncestors = [] }
 
 // 小数组直接拼接（仅用于 ≤64 行的待并入缓冲）
 joinFlat = arr => Array.fold(arr, "", (a, s) => a + s)
@@ -886,8 +887,17 @@ emitFnCall = (st, entry, opnds) =>
   let { argText = Array.fold(opnds, "", (acc, o) =>
         if (acc == "") o.ty + " " + o.text else acc + ", " + o.ty + " " + o.text) } in
   let { r = stEmitVal(st, "call " + entry.retTy + " @" + entry.name + "(" + argText + ")") } in
-  // ptr 返回值按 String 语义恢复 hstr tag（0x02：ptr 返回即 String）
-  { st = r.st, v = if (entry.retTy == "ptr") hstrV(r.name) else opndV(r.name, entry.retTy) }
+  // ptr 返回值按注册表里的真实返回描述符恢复语义 tag（曾为 hstr 一刀切，导致
+  // 返回组合/数组的函数在调用方被误判为字符串，投影/下标全线 ERROR）
+  { st = r.st,
+    v = if (entry.retTy == "ptr")
+          let { d = entry.retDesc } in
+          (if (isDescComb(d))
+             (if (d.t == "harr") harrV(r.name, "", d.elem)
+              else hcombV(r.name, d.keys, d.tys))
+           else if (d == "hstr") hstrV(r.name)
+           else hvalV(r.name))
+        else opndV(r.name, entry.retTy) }
 
 // (ty %name, ...) 形式的形参声明文本
 paramDeclsText <- (params, opnds, i, acc) =>
@@ -946,14 +956,14 @@ compileNewFn = (st, fn, args, opnds, sig) =>
   let { st1 = stG <| { fnCounter = stG.fnCounter + 1,
                       compiled = stG.compiled + [{ cloId = fn.id, sig = sig, name = fnName,
                                                   retTy = retTy, paramTys = paramTys,
-                                                  retKnown = retKnown }] } } in
+                                                  retKnown = retKnown, retDesc = "" }] } } in
   // 新函数上下文：out/counter/label 独立，编译完恢复父上下文
   let { st2 = st1 <| { out = [], outP = [], counter = 0, curLabel = "entry" } } in
   let { e = envNew(st2, fn.env) } in
   let { st3 = bindFnParams(e.st, e.id, fn.params, args, opnds, 0) } in
   let { bodyR = evalE(st3, e.id, fn.body) } in
   let { res = vToOpnd(bodyR.st, bodyR.v) } in
-  let { fin = finishFn(res.st, fn.id, sig, res, retTy, retKnown) } in
+  let { fin = finishFn(res.st, fn.id, sig, res, retTy, retKnown, retDescOf(bodyR.v)) } in
   let { paramDecls = paramDeclsText(fn.params, opnds, 0, "") } in
   let { fnText = "define " + fin.retTy + " @" + fnName + "(" + paramDecls + ") {\nentry:\n" +
                   harvest(fin.st.out, fin.st.outP) + "}\n\n" } in
@@ -961,6 +971,15 @@ compileNewFn = (st, fn, args, opnds, sig) =>
                           curLabel = st1.curLabel,
                           funcs = fin.st.funcs + [fnText] } } in
   emitFnCall(st8, findCompiled(st8.compiled, fn.id, sig), opnds)
+
+// 返回值完整描述符（emitFnCall 的 ptr 结果恢复语义 tag 用）：
+// hcomb/harr 保留键表/元素描述符；hstr 为字符串；comb 取 vElemTy；其余给空
+retDescOf = v =>
+  if (v.tag == "hcomb") { t = "hcomb", keys = v.keys, tys = v.tys }
+  else if (v.tag == "harr") { t = "harr", elem = v.elem }
+  else if (v.tag == "hstr") "hstr"
+  else if (v.tag == "comb") vElemTy(v)
+  else ""
 
 // 形参绑定为 SSA 占位符（%pN 编号参数名）；hstr/harr/comb 实参保留语义 tag
 bindFnParams <- (st, envId, params, args, opnds, i) =>
@@ -980,7 +999,7 @@ bindFnParams <- (st, envId, params, args, opnds, i) =>
     bindFnParams(st1, envId, params, args, opnds, i + 1)
 
 // 收尾：返回类型推断（并回填注册表）或校验 + ret
-finishFn = (st, cloId, sig, res, retTy, retKnown) =>
+finishFn = (st, cloId, sig, res, retTy, retKnown, retDesc) =>
   if (retKnown)
     let { rp = promote(st, res, retTy) } in
     if (rp.ty == retTy) { st = stEmit(rp.st, "ret " + retTy + " " + rp.text), retTy = retTy }
@@ -989,7 +1008,7 @@ finishFn = (st, cloId, sig, res, retTy, retKnown) =>
     { st = stEmit(st <| { compiled = Array.map(st.compiled, c =>
                   if ((c.cloId == cloId) && (c.sig == sig))
                     { cloId = c.cloId, sig = c.sig, name = c.name, retTy = res.ty,
-                      paramTys = c.paramTys, retKnown = true }
+                      paramTys = c.paramTys, retKnown = true, retDesc = retDesc }
                   else c) },
             "ret " + res.ty + " " + res.text),
       retTy = res.ty }
@@ -1191,12 +1210,15 @@ callValue = (st, fn, args) =>
     (if (Array.length(fn.params) != Array.length(args))
        { st = stEmit(st, "; ERROR: 参数数量不匹配"), v = emptyV }
      else if (anySymbolic(args)) compileCall(st, fn, args)
-     // 编译期常量展开（interpretCall）嵌套预算：条件依赖符号值的递归函数
-     // 在编译期展开永不触底（基例条件是符号），超预算回退为运行时调用
-     else if (st.icallDepth > 40) compileCall(st, fn, args)
+     // 编译期常量展开（interpretCall）不做动态祖先检查之外的预算限制：
+     // 祖先表中已有同一闭包 = 自我/互递归展开，基例条件若为符号则永不触底，
+     // 回退为运行时调用（常量展开本就交给 LLVM，此处只是防御性截断）
+     else if (member(fn.id, st.icallAncestors)) compileCall(st, fn, args)
      else
-       let { r = interpretCall(st <| {icallDepth = st.icallDepth + 1}, fn, args) } in
-       { st = r.st <| {icallDepth = st.icallDepth}, v = r.v })
+       let { r = interpretCall(st <| {icallAncestors = st.icallAncestors + [fn.id],
+                                      icallDepth = st.icallDepth + 1}, fn, args) } in
+       { st = r.st <| {icallAncestors = st.icallAncestors,
+                       icallDepth = st.icallDepth}, v = r.v })
   else { st = stEmit(st, "; ERROR: 调用非函数"), v = emptyV }
 
 // ---- 表达式求值（兼编译期建图）----

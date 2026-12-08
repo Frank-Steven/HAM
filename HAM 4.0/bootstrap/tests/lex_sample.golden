@@ -71,7 +71,7 @@ hstrV = <function>
 harrV = <function>
 hvalV = <function>
 hcombV = <function>
-st0 = { out = [], outP = [], counter = 0, numGlobals = 0, globals = "", types = "", hasRuntime = false, decls = "", hasPrintf = false, hasScanfDecl = false, hasScanf = false, hasScanfInt = false, hasRand = false, funcs = [], fnCounter = 0, cloCounter = 0, envCounter = 0, envs = [[{ id = 0, items = [], parent = -1 }]], compiled = [], lazy = [], curLabel = "entry", icallDepth = 0 }
+st0 = { out = [], outP = [], counter = 0, numGlobals = 0, globals = "", types = "", hasRuntime = false, decls = "", hasPrintf = false, hasScanfDecl = false, hasScanf = false, hasScanfInt = false, hasRand = false, funcs = [], fnCounter = 0, cloCounter = 0, envCounter = 0, envs = [[{ id = 0, items = [], parent = -1 }]], compiled = [], lazy = [], curLabel = "entry", icallDepth = 0, icallAncestors = [] }
 joinFlat = <function>
 pushLine = <function>
 mergePairs = <function>
@@ -171,6 +171,7 @@ compileCall = <function>
 capIsCompileTime = <function>
 checkRuntimeCaps = <function>
 compileNewFn = <function>
+retDescOf = <function>
 bindFnParams = <function>
 finishFn = <function>
 fvIdent = <function>
