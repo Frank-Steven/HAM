@@ -31,7 +31,7 @@ Maybe(Nat) // 等价于前面定义的 MaybeNat
 List <- (A: Type) => choice { Nil, Cons(A, List(A)) }
 ```
 
-`Maybe` 和 `List` 都留在 `TypeUniverse(0)`，因为它们的参数在 `TypeUniverse(0)`，返回值也在 `TypeUniverse(0)`。
+`Maybe` 和 `List` 都留在 `TypeUniverse(0)`，因为它们的参数在 `TypeUniverse(0)`，返回值也在 `TypeUniverse(0)`。`Maybe(Type)` 不合法，因为 `Type` 在第 1 层，而 `Maybe` 的参数要求第 0 层。累积只允许从低到高。
 
 类型构造器可以有多个参数：
 
@@ -81,7 +81,7 @@ the = (A: Type) => (x: A) => x
 
 注意 the 的类型签名不是 `Type -> A -> A`，而是为第一个参数命了名。这是因为后面的参数会依赖这个参数。如果不依赖，也可以选择为其命名，这样可以提高可读性。
 
-函数类型的层级取参数和返回类型的较高层。`the: (A: Type) -> A -> A` 里，`A` 在 `TypeUniverse(0)`，返回的 `A` 也在 `TypeUniverse(0)`，整个函数类型留在 `TypeUniverse(0)`。如果参数在 `TypeUniverse(i)`、返回在 `TypeUniverse(j)`，整个函数类型在较高的那一层。
+函数类型的层级取参数和返回类型的较高层。`the: (A: Type) -> A -> A` 里，`A` 在 `TypeUniverse(0)`，返回的 `A` 也在 `TypeUniverse(0)`，整个函数类型留在 `TypeUniverse(0)`。如果参数在 `TypeUniverse(i)`、返回在 `TypeUniverse(j)`，整个函数类型在较高的那一层。低层的参数和返回值按累积规则放到较高的层。
 
 使用时，需要为类型参数 `A` 指定具体类型：
 

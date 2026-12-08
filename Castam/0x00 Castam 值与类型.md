@@ -78,7 +78,14 @@ Unit:   Type
 
 Castam 用 `TypeUniverse` 描述类型的层级，也称类型宇宙的层级。其中，`TypeUniverse(i)` 表示第 `i` 层类型宇宙。`Type` 是第 0 层类型宇宙的简写，即 `Type = TypeUniverse(0)`。而 `Type` 本身是 `TypeUniverse(1)` 的值，即 `Type: TypeUniverse(1)`。第 `i` 层的类型宇宙又是第 `i + 1` 层类型宇宙的值。
 
-日常写代码只写 `Type` 就够了，编译器会在需要时推断层级。只有定义类型构造器或写类型论规则时，才需要显式写 `TypeUniverse(i)`。
+低层的类型可以直接当作高层的类型使用。如果 `A: TypeUniverse(i)` 且 `i` 小于等于 `j`，那么也有 `A: TypeUniverse(j)`。这叫宇宙的累积（cumulativity）。反过来不成立，即第 1 层的类型不能当作第 0 层的类型。
+
+```ctm
+Int: TypeUniverse(0)
+Int: TypeUniverse(1) // 累积：第 0 层的类型也是第 1 层的类型
+```
+
+日常写代码只写 `Type` 就够了，它始终表示第 0 层。需要更高层时，显式写 `TypeUniverse(i)`。
 
 > 提示：此处的值指类型层的值，不是运行时的值。`Int` 可以用来描述一个值的类型，但不能像 `1` 那样参与运行时的加法或打印。类型层和值层的区分在后面的章节再展开。
 
