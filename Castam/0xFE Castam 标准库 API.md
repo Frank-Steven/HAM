@@ -1,10 +1,10 @@
-# 0xFE ham3 标准库 API
+# 0xFE Castam 标准库 API
 
-> 提示：ham3 的核心部分自动导入，绑定名是 `std`。想限定访问就写 `std.mapList`、`std.Bool`。集合和容器在可选模块里，按需 `import("std/...")`。各章的例子里为了短，可能直接写 `length`、`head`、`append`、`tail`；标准库以本附录的接口名为准。
+> 提示：Castam 的核心部分自动导入，绑定名是 `std`。想限定访问就写 `std.mapList`、`std.Bool`。集合和容器在可选模块里，按需 `import("std/...")`。各章的例子里为了短，可能直接写 `length`、`head`、`append`、`tail`；标准库以本附录的接口名为准。
 
 ## 基础类型
 
-```ham3
+```ctm
 Unit
 Void = choice {}
 Bool = newtype choice { newtype True, newtype False }
@@ -19,7 +19,7 @@ TypeUniverse: (i: Nat) -> TypeUniverse(S(i))
 
 ## 等式与证明
 
-```ham3
+```ctm
 Equal: <A: Type>(A, A) -> Type
 Refl: <A: Type, x: A>(erase Equal(x, x)) // 构造子
 
@@ -43,7 +43,7 @@ Dec = (A: Type) => choice { Yes(A), No((A) -> Void) }
 
 ## 列表类型
 
-```ham3
+```ctm
 List <- (A: Type) => choice { Nil, Cons(A, List(A)) }
 
 mapList: <A: Type, B: Type>((A) -> B, List(A)) -> List(B)
@@ -66,13 +66,13 @@ sort: <A: Type | Ord(A)>(List(A)) -> List(A)
 
 ## 二元对
 
-```ham3
+```ctm
 Pair = (A: Type, B: Type) => { first: A, second: B }
 ```
 
 ## Maybe 与 Result
 
-```ham3
+```ctm
 Maybe = (A: Type) => choice { Some(A), None }
 
 valueOr: <A: Type>(A, Maybe(A)) -> A
@@ -82,7 +82,7 @@ isSome: <A: Type>(Maybe(A)) -> Bool
 isNone: <A: Type>(Maybe(A)) -> Bool
 ```
 
-```ham3
+```ctm
 Result = (A: Type, E: Type) => choice { Err(E), Ok(A) }
 
 resultOr: <A: Type, E: Type>(A, Result(A, E)) -> A
@@ -94,7 +94,7 @@ maybeToResult: <A: Type, E: Type>(Maybe(A), E) -> Result(A, E)
 
 ## 接口
 
-```ham3
+```ctm
 Eq = interface (A: Type) => {
   eq: (A, A) -> Bool
 }
@@ -138,7 +138,7 @@ Hash = interface (A: Type | Eq(A)) => {
 
 ## Sized、Head、Tail 与 Append
 
-```ham3
+```ctm
 Sized = interface (T: Type) => {
   length: (T) -> Nat
 }
@@ -158,7 +158,7 @@ Append = interface (T: Type) => {
 
 实例：
 
-```ham3
+```ctm
 Sized(List(A)) = impl <A: Type> { length = lengthList }
 Sized(Vect(n, A)) = impl <n: Nat, A: Type> { length = lengthVect }
 Sized(Array(n, A)) = impl <n: Nat, A: Type> { length = lengthArray }
@@ -173,7 +173,7 @@ Append(List(A)) = impl <A: Type> { append = appendList }
 
 具体函数：
 
-```ham3
+```ctm
 lengthList: <A: Type>(List(A)) -> Nat
 lengthVect: <A: Type, n: erase Nat>(Vect(n, A)) -> Nat
 lengthArray: <A: Type, n: erase Nat>(Array(n, A)) -> Nat
@@ -192,7 +192,7 @@ appendList: <A: Type>(List(A), List(A)) -> List(A)
 
 ## Functor、Applicative 与 Monad
 
-```ham3
+```ctm
 Functor = interface (F: Type -> Type) => {
   map: <A: Type, B: Type>((A) -> B, F(A)) -> F(B)
 }
@@ -209,7 +209,7 @@ Monad = interface (M: Type -> Type | Applicative(M)) => {
 
 实例：
 
-```ham3
+```ctm
 Functor(List) = impl { map = mapList }
 Functor(Maybe) = impl { map = mapMaybe }
 Functor((A: Type) => Vect(n, A)) = impl <n: Nat> { map = mapVect }
@@ -222,7 +222,7 @@ Monad((A: Type) => Result(A, E)) = impl <E: Type> { flatMap = flatMapResult }
 
 `List`、`Maybe`、`Result`、`Vect(n)` 都有 `Applicative` 实例；`Vect` 在标准库里没有 `Monad`，但用户可以用对角线自己实现一个。具体函数：
 
-```ham3
+```ctm
 mapVect: <A: Type, B: Type, n: erase Nat>((A) -> B, Vect(n, A)) -> Vect(n, B)
 mapResult: <A: Type, B: Type, E: Type>((A) -> B, Result(A, E)) -> Result(B, E)
 
@@ -233,7 +233,7 @@ flatMapResult: <A: Type, B: Type, E: Type>((A) -> Result(B, E), Result(A, E)) ->
 
 ## Zip
 
-```ham3
+```ctm
 Zip = interface (F: Type -> Type) => {
   zipWith: <A: Type, B: Type, C: Type>((A, B) -> C, F(A), F(B)) -> F(C)
 }
@@ -245,14 +245,14 @@ zip = <F: Type, A: Type, B: Type>(fa, fb) =>
 
 实例：
 
-```ham3
+```ctm
 Zip(List) = impl { zipWith = zipWithList }
 Zip((A: Type) => Vect(n, A)) = impl <n: Nat> { zipWith = zipWithVect }
 ```
 
 具体函数：
 
-```ham3
+```ctm
 zipWithList: <A: Type, B: Type, C: Type>(
   (A, B) -> C, List(A), List(B)
 ) -> List(C)
@@ -264,7 +264,7 @@ zipWithVect: <A: Type, B: Type, C: Type, n: erase Nat>(
 
 ## Vect
 
-```ham3
+```ctm
 Vect: (Nat, Type) -> Type
 Vect <- (@Z, A) => choice { Nil }
      <| (@S(k), A) => choice { Cons(A, Vect(k, A)) }
@@ -279,7 +279,7 @@ toList: <A: Type, n: erase Nat>(Vect(n, A)) -> List(A)
 
 `length` 见 `Sized`，`head` 见 `Head`，`map` 见 `Functor`，`zipWith` 见 `Zip`。
 
-```ham3
+```ctm
 SizedVect = (A: Type) => { n: Nat, vec: Vect(n, A) }
 
 getSizedVect: <A: Type>(sv: SizedVect(A), i: Fin(sv.n)) -> A
@@ -287,7 +287,7 @@ getSizedVect: <A: Type>(sv: SizedVect(A), i: Fin(sv.n)) -> A
 
 ## Fin
 
-```ham3
+```ctm
 Fin: Nat -> Type
 Fin <- (@Z) => Void
      <| (@S(k)) => choice { FZ, FS(Fin(k)) }
@@ -297,7 +297,7 @@ integerToFin: (i: Int, n: Nat) -> Maybe(Fin(n))
 
 ## 数组
 
-```ham3
+```ctm
 Array: (Nat, Type) -> Type
 
 Array.fromVect: <A: Type, n: erase Nat>(Vect(n, A)) -> Array(n, A)
@@ -317,7 +317,7 @@ Array.concat: <A: Type, n: Nat, m: Nat>(
 
 Array 专属 API 都在 `Array` 命名空间；`length` 见 `Sized`。
 
-```ham3
+```ctm
 SizedArray = (A: Type) => { n: Nat, arr: Array(n, A) }
 
 getSizedArray: <A: Type>(sa: SizedArray(A), i: Fin(sa.n)) -> A
@@ -327,13 +327,13 @@ getSizedArray: <A: Type>(sa: SizedArray(A), i: Fin(sa.n)) -> A
 
 这些容器在可选的标准库模块里，按需引入：
 
-```ham3
+```ctm
 M = import("std/map")
 ```
 
 `import` 返回模块导出的组合：`M.Map` 是类型，`M.insert` 是函数。也可以只接需要的名字：
 
-```ham3
+```ctm
 @{ Map, insert } = import("std/map")
 ```
 
@@ -343,7 +343,7 @@ M = import("std/map")
 
 模块：`std/set`
 
-```ham3
+```ctm
 Set: (A: Type) -> Type
 
 empty: <A: Type | Ord(A)>() -> Set(A)
@@ -363,7 +363,7 @@ fromList: <A: Type | Ord(A)>(List(A)) -> Set(A)
 
 模块：`std/map`
 
-```ham3
+```ctm
 Map: (K: Type, V: Type) -> Type
 Dict = Map
 
@@ -382,7 +382,7 @@ fromList: <K: Type, V: Type | Ord(K)>(List(Pair(K, V))) -> Map(K, V)
 
 模块：`std/sequence`
 
-```ham3
+```ctm
 Sequence: (A: Type) -> Type
 Seq = Sequence
 
@@ -402,7 +402,7 @@ fromList: <A: Type>(List(A)) -> Sequence(A)
 
 模块：`std/queue`
 
-```ham3
+```ctm
 Queue: (A: Type) -> Type
 
 empty: <A: Type>() -> Queue(A)
@@ -417,7 +417,7 @@ fromList: <A: Type>(List(A)) -> Queue(A)
 
 模块：`std/deque`
 
-```ham3
+```ctm
 Deque: (A: Type) -> Type
 
 empty: <A: Type>() -> Deque(A)
@@ -435,7 +435,7 @@ fromList: <A: Type>(List(A)) -> Deque(A)
 
 模块：`std/stack`
 
-```ham3
+```ctm
 Stack: (A: Type) -> Type
 
 empty: <A: Type>() -> Stack(A)
@@ -451,7 +451,7 @@ fromList: <A: Type>(List(A)) -> Stack(A)
 
 模块：`std/heap`
 
-```ham3
+```ctm
 Heap: (A: Type) -> Type
 PriorityQueue = Heap
 
@@ -468,7 +468,7 @@ fromList: <A: Type | Ord(A)>(List(A)) -> Heap(A)
 
 模块：`std/hash-set`
 
-```ham3
+```ctm
 HashSet: (A: Type) -> Type
 
 empty: <A: Type | Hash(A)>() -> HashSet(A)
@@ -486,7 +486,7 @@ fromList: <A: Type | Hash(A)>(List(A)) -> HashSet(A)
 
 模块：`std/hash-map`
 
-```ham3
+```ctm
 HashMap: (K: Type, V: Type) -> Type
 
 empty: <K: Type, V: Type | Hash(K)>() -> HashMap(K, V)
@@ -504,7 +504,7 @@ fromList: <K: Type, V: Type | Hash(K)>(List(Pair(K, V))) -> HashMap(K, V)
 
 模块：`std/zipper`
 
-```ham3
+```ctm
 ListZipper: (A: Type) -> Type
 
 fromList: <A: Type>(Nat, List(A)) -> Maybe(ListZipper(A))
@@ -515,7 +515,7 @@ update: <A: Type>(A, ListZipper(A)) -> ListZipper(A)
 toList: <A: Type>(ListZipper(A)) -> List(A)
 ```
 
-```ham3
+```ctm
 Tree: (A: Type) -> Type
 Tree = (A: Type) => newtype choice { Leaf, Node(Tree(A), A, Tree(A)) }
 
@@ -528,7 +528,7 @@ TreeZipper: (A: Type) -> Type
 
 ## 字符与字符串
 
-```ham3
+```ctm
 Char: Type
 String: Type
 
@@ -550,7 +550,7 @@ String.contains: (String, String) -> Bool
 
 `length` 见 `Sized(String)`。String 的函数都在 `String` 命名空间下。常用操作不必每次都写 `String.`：`@ = String` 把名字全部拿进来，`@{ trim, toLower } = String` 只拿两个。不需要额外的模块。
 
-```ham3
+```ctm
 Char.isDigit: (Char) -> Bool
 Char.isAlpha: (Char) -> Bool
 Char.isSpace: (Char) -> Bool
@@ -562,14 +562,14 @@ Char 的函数也在 `Char` 命名空间下；`@ = Char` 的用法和 `String` �
 
 ## Nat
 
-```ham3
+```ctm
 plus: (Nat, Nat) -> Nat
 pred: (Nat) -> Maybe(Nat)
 ```
 
 ## os
 
-```ham3
+```ctm
 OSState = choice { Ready, Running, Done }
 OSWorld = World(OSState)
 
@@ -581,7 +581,7 @@ exit: affine OSWorld(Running) -> affine OSWorld(Done)
 
 ## 并发
 
-```ham3
+```ctm
 Actor: (M: Type) -> Type
 Channel: (A: Type) -> Type
 

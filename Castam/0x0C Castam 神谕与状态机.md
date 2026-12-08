@@ -1,4 +1,4 @@
-# 0x0C ham3 神谕与状态机
+# 0x0C Castam 神谕与状态机
 
 ## 纯函数与外部世界
 
@@ -6,9 +6,9 @@
 
 但程序要读输入、写输出、取时钟、访问网络。这些操作会改变外部世界，不能是普通纯函数。
 
-为了在保持纯函数性质的同时与外部世界交互，ham3 引入了世界令牌来表示外部世界：
+为了在保持纯函数性质的同时与外部世界交互，Castam 引入了世界令牌来表示外部世界：
 
-```ham3
+```ctm
 World: (M: Type) -> (s: M) -> Type
 ```
 
@@ -24,11 +24,11 @@ World: (M: Type) -> (s: M) -> Type
 
 ## 多重性
 
-有些值在运行时不能随便复制。世界令牌就是这样，复制一个令牌，等于把外部世界复制成两份。ham3 用多重性来限制一个值在运行时能用多少次。
+有些值在运行时不能随便复制。世界令牌就是这样，复制一个令牌，等于把外部世界复制成两份。Castam 用多重性来限制一个值在运行时能用多少次。
 
 `World(M)(s)` 的令牌是仿射的，需要用 `affine` 来限定：
 
-```ham3
+```ctm
 op: affine World(M)(s) -> affine World(M)(t)
 ```
 
@@ -46,7 +46,7 @@ op: affine World(M)(s) -> affine World(M)(t)
 
 组合的键和 `choice` 负载也可以带多重性：
 
-```ham3
+```ctm
 { line: String, next: affine World(M)(s) }
 ```
 
@@ -56,7 +56,7 @@ op: affine World(M)(s) -> affine World(M)(t)
 
 控制台是 OS 的一部分。入口从 `Ready` 开始，控制台操作在 `Running`，最后到 `Done`。
 
-```ham3
+```ctm
 OSState = choice { Ready, Running, Done }
 
 OSWorld = World(OSState)
@@ -67,7 +67,7 @@ start: affine OSWorld(Ready) -> affine OSWorld(Running)
 
 对控制台令牌的操作，以最简单的读一行及打印一行为例：
 
-```ham3
+```ctm
 readLine: affine OSWorld(Running) -> { line: String, next: affine OSWorld(Running) }
 print: String -> affine OSWorld(Running) -> affine OSWorld(Running)
 ```
@@ -82,7 +82,7 @@ print: String -> affine OSWorld(Running) -> affine OSWorld(Running)
 
 由此，我们终于可以写出一个 Hello World 了：
 
-```ham3
+```ctm
 main: affine OSWorld(Ready) -> affine OSWorld(Done)
 main = (w) =>
   w |> os.start |> os.print("Hello World") |> os.exit
@@ -90,7 +90,7 @@ main = (w) =>
 
 试试读操作：
 
-```ham3
+```ctm
 readHello: affine OSWorld(Running) -> affine OSWorld(Running)
 readHello = (w) =>
   let @{ line, w @ next } = readLine(w) in
@@ -101,7 +101,7 @@ readHello = (w) =>
 
 先来看看一扇门，它有两个状态：
 
-```ham3
+```ctm
 DoorState = choice { Closed, Open }
 
 DoorWorld = World(DoorState)
@@ -111,7 +111,7 @@ DoorWorld = World(DoorState)
 
 门的状态变化可以用操作来表示：
 
-```ham3
+```ctm
 open: affine DoorWorld(Closed) -> affine DoorWorld(Open)
 close: affine DoorWorld(Open) -> affine DoorWorld(Closed)
 ringBell: affine DoorWorld(Closed) -> affine DoorWorld(Closed)
@@ -121,20 +121,20 @@ ringBell: affine DoorWorld(Closed) -> affine DoorWorld(Closed)
 
 程序从运行时拿到初始令牌：
 
-```ham3
+```ctm
 initial: affine DoorWorld(Closed)
 ```
 
 可以用 `|>` 将初始令牌传递给一系列操作，形成状态机的执行流程：
 
-```ham3
+```ctm
 doorProg: affine DoorWorld(Closed) -> affine DoorWorld(Closed)
 doorProg = d => d |> ringBell |> open |> close
 ```
 
 一个状态可能会转移到多种状态，比如 `tryOpen` 操作可能成功，也可能卡住：
 
-```ham3
+```ctm
 tryOpen: affine DoorWorld(Closed) ->
          choice { Opened(affine DoorWorld(Open)), Jammed(affine DoorWorld(Closed)) }
 
@@ -152,7 +152,7 @@ tryOpenProg = (d0) =>
 
 再来看看一个 ATM 机的例子：
 
-```ham3
+```ctm
 ATMState = choice { Ready, CardInserted, Session }
 
 ATMWorl = World(ATMState)
@@ -162,7 +162,7 @@ PIN = newtype String
 
 它的操作有：
 
-```ham3
+```ctm
 insertCard: affine ATMWorl(Ready) -> affine ATMWorl(CardInserted)
 
 getPIN: affine ATMWorl(CardInserted) ->
@@ -179,7 +179,7 @@ dispense: Nat -> affine ATMWorl(Session) -> affine ATMWorl(Session)
 
 `ejectCard` 要把有卡的状态送回 `Ready`。用 `HasCard(s)` 只允许有卡的状态：
 
-```ham3
+```ctm
 HasCard: (s: ATMState) -> Type
 HasCard = @Ready => Void
        <| @CardInserted => Unit
@@ -192,7 +192,7 @@ ejectCard: (s: ATMState, HasCard(s)) -> affine ATMWorl(s) -> affine ATMWorl(Read
 
 `atm` 从 `Ready` 开始，最后回到 `Ready`：
 
-```ham3
+```ctm
 atm: affine ATMWorl(Ready) -> affine ATMWorl(Ready)
 atm = (d0) =>
   let { d1 = insertCard(d0) } in
@@ -205,13 +205,13 @@ atm = (d0) =>
   )
 ```
 
-可以发现，如果操作是多参函数，ham3 通常会将 `affine ATMWorl(s)` 单独柯里化出来。
+可以发现，如果操作是多参函数，Castam 通常会将 `affine ATMWorl(s)` 单独柯里化出来。
 
 ## 仿射规则
 
 `affine World(M)(s)` 是仿射的，这意味着每个令牌在程序中最多使用一次，不能复制或重复使用同一个 `affine World(M)(s)` 令牌，只能将其传递给操作、丢弃令牌或绑定到新的名称。违反仿射规则会导致类型错误：
 
-```ham3
+```ctm
 bad: affine DoorWorld(Closed) -> affine DoorWorld(Closed)
 bad = (d0) =>
   let { d1 = ringBell(d0) } in
@@ -232,7 +232,7 @@ bad = (d0) =>
 
 `World(M)(s)` 是抽象的，由运行时提供。测试时可以用一个具体类型代替它。以 Door 为例：
 
-```ham3
+```ctm
 PureWorld = (s: DoorState) => { log: List(String), state: s }
 
 pureInitial: affine PureWorld(Closed) = { log = Nil, state = Closed }
@@ -243,7 +243,7 @@ pureOpen = (w) => { log = Cons("open", w.log), state = Open }
 
 在测试时，可以用 `pureOpen` 来模拟开门操作，运行时实现再把令牌映射到系统调用、文件、网络：
 
-```ham3
+```ctm
 pureOpen(pureInitial) // { log = Cons("open", Nil), state = Open }
 ```
 
@@ -253,7 +253,7 @@ pureOpen(pureInitial) // { log = Cons("open", Nil), state = Open }
 
 并发计算可以做成神谕。actor 和 channel 由运行时提供，类型检查器只看签名。
 
-```ham3
+```ctm
 Actor: (M: Type) -> Type
 Channel: (A: Type) -> Type
 
@@ -275,7 +275,7 @@ channelRecv: <A: Type>(Channel(A)) -> A
 
 一个求和的 `actor`：
 
-```ham3
+```ctm
 SumMsg = choice { Add(Int), Get(Channel(Int)) }
 
 sumHandler: (Int, SumMsg) -> Int
@@ -302,7 +302,7 @@ main = (w0) =>
 
 并发 IO 也由同一个神谕提供。`spawnIO` 给子 `actor` 分配自己的 `affine World(St)(s)`：
 
-```ham3
+```ctm
 spawnIO: <S: Type, M: Type, St: Type, s: St>(
   S,
   (S, M, affine World(St)(s)) -> (S, affine World(St)(s)),
@@ -316,7 +316,7 @@ spawnIO: <S: Type, M: Type, St: Type, s: St>(
 
 其它资源用 `spawnWith`：
 
-```ham3
+```ctm
 spawnWith: <S: Type, M: Type, R: Type>(
   S,
   (S, M, R) -> (S, R),

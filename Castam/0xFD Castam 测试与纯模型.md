@@ -1,4 +1,4 @@
-# 0xFD ham3 测试与纯模型
+# 0xFD Castam 测试与纯模型
 
 ## 测试纯函数
 
@@ -8,7 +8,7 @@
 
 先写一个最小的测试函数。它比较期望值和实际值，相等返回空列表，不相等返回一条失败信息：
 
-```ham3
+```ctm
 check: <A: Type | Eq(A) & Show(A)>(String, A, A) -> List(String)
 check = <A: Type | Eq(A) & Show(A)>(name, expected, actual) =>
   if eq(expected, actual) then
@@ -19,7 +19,7 @@ check = <A: Type | Eq(A) & Show(A)>(name, expected, actual) =>
 
 其中 `Nil` 表示成功，`Cons` 表示一条失败信息。多个测试可以用 `append` 或 `concat` 连接：
 
-```ham3
+```ctm
 append: <A: Type>(List(A), List(A)) -> List(A)
 append <- <A: Type>(
   (@Nil, lst) => lst
@@ -36,7 +36,7 @@ concat <- <A: Type>(
 
 试试测试 `length`、`head`、`mapList`：
 
-```ham3
+```ctm
 numbers: List(Int) = [1, 2]
 
 failures: List(String) = concat([
@@ -52,7 +52,7 @@ failures: List(String) = concat([
 
 如果同一个函数要测很多输入，不要把 `check` 复制很多遍。把输入和期望输出放进一个列表：
 
-```ham3
+```ctm
 DoubleCase = { input: Int, expected: Int }
 
 double: Int -> Int = (x) => x * 2
@@ -75,7 +75,7 @@ doubleFailures: List(String) = concat(mapList(
 
 纯函数好测，因为它的输出只依赖输入，没有副作用。但状态机的世界令牌是抽象的，测试时拿不到真实世界，所以我们需要将其抽象为纯模型来测试：
 
-```ham3
+```ctm
 DoorState = choice { Closed, Open }
 DoorWorld = World(DoorState)
 
@@ -95,7 +95,7 @@ pureRingBell = (w) => { log = Cons("ringBell", w.log), state = Closed }
 
 `PureWorld` 是普通组合，`log` 和 `state` 都能直接看。测试就是比较日志：
 
-```ham3
+```ctm
 check("open log",
   Cons("open", Nil),
   pureOpen(pureInitial).log)
@@ -103,13 +103,13 @@ check("open log",
 
 类型检查也会挡住错误操作：
 
-```ham3
+```ctm
 pureClose(pureInitial) // 错误：pureClose 要 affine PureWorld(Open)，但 pureInitial 是 affine PureWorld(Closed)
 ```
 
 单个操作可以像普通的纯函数一样测试。但 `doorProg` 直接调用了神谕操作，要想测试它就需要先将操作抽象为接口：
 
-```ham3
+```ctm
 Door = interface (W: DoorState -> Type) => {
   open: affine W(Closed) -> affine W(Open)
   close: affine W(Open) -> affine W(Closed)
@@ -119,7 +119,7 @@ Door = interface (W: DoorState -> Type) => {
 
 `W` 是一个类型构造器，`DoorWorld` 和 `PureWorld` 都可以填进去。`doorProg` 改成对 `W` 泛型：
 
-```ham3
+```ctm
 doorProg: <W: DoorState -> Type | Door(W)>(affine W(Closed)) -> affine W(Closed)
 doorProg = <W: DoorState -> Type | Door(W)>(d) =>
   d |> ringBell |> open |> close
@@ -127,7 +127,7 @@ doorProg = <W: DoorState -> Type | Door(W)>(d) =>
 
 纯模型实现 `Door(PureWorld)`：
 
-```ham3
+```ctm
 Door(PureWorld) = impl {
   open = pureOpen,
   close = pureClose,
@@ -137,7 +137,7 @@ Door(PureWorld) = impl {
 
 现在可以直接在纯模型上跑整个程序：
 
-```ham3
+```ctm
 doorResult: affine PureWorld(Closed) = doorProg<PureWorld>(pureInitial)
 
 check("door log",
@@ -151,8 +151,8 @@ check("door log",
 
 测试就是一个普通模块。把 `check`、`append`、`concat`、`report` 和用例放进去，最后导出一个 `main`：
 
-```ham3
-// test/door.ham3
+```ctm
+// test/door.ctm
 ...
 report: List(String) -> String
 report =
@@ -171,4 +171,4 @@ main = (w0) =>
 export { main }
 ```
 
-这样测试就可以跟普通 ham3 程序一样运行，测试逻辑和真实逻辑完全一致。
+这样测试就可以跟普通 Castam 程序一样运行，测试逻辑和真实逻辑完全一致。

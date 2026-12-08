@@ -1,4 +1,4 @@
-# 0x03 ham3 变体与模式匹配
+# 0x03 Castam 变体与模式匹配
 
 ## 变体类型
 
@@ -6,7 +6,7 @@
 
 变体类型用 `choice` 定义，并在 `{ ... }` 中给出所有可能的构造：
 
-```ham3
+```ctm
 MaybeInt = choice { Some(Int), None }
 Shape = choice { Circle(Float), Rectangle(Float, Float) }
 ```
@@ -17,7 +17,7 @@ Shape = choice { Circle(Float), Rectangle(Float, Float) }
 
 变体类型的值只能是其中一个构造。例如：
 
-```ham3
+```ctm
 x: MaybeInt = Some(42)
 y: MaybeInt = None
 z: MaybeInt = 42 // 类型错误，42 是 Int 而不是 MaybeInt
@@ -27,13 +27,13 @@ z: MaybeInt = 42 // 类型错误，42 是 Int 而不是 MaybeInt
 
 构造子的负载没有名称，但允许组合负载，例如：
 
-```ham3
+```ctm
 Tagged = choice { Tag({ name: String, value: Int }) }
 ```
 
 变体也可以用 `newtype` 定义为独特变体类型。当 `newtype` 写在类型前面时，与组合类型一样，会给该类型一个独立的类型身份。当 `newtype` 写在构造子前面时，会让构造子全局唯一：
 
-```ham3
+```ctm
 Bool = newtype choice { newtype True, newtype False }
 ```
 
@@ -45,7 +45,7 @@ Bool = newtype choice { newtype True, newtype False }
 
 要使用变体值，就需要知道它属于哪个变体，是由哪个构造子构造的。模式匹配就是用来检查变体值的构造子，并提取其负载的机制：
 
-```ham3
+```ctm
 valueOr: (Int, MaybeInt) -> Int =
   (default, @Some(n)) => n
   <| (default, @None) => default
@@ -57,7 +57,7 @@ valueOr: (Int, MaybeInt) -> Int =
 
 多参数构造子按位置绑定：
 
-```ham3
+```ctm
 area: Shape -> Float =
   (@Circle(r)) => 3.14 * r * r
   <| (@Rectangle(w, h)) => w * h
@@ -67,7 +67,7 @@ area: Shape -> Float =
 
 命名匹配允许在模式中为整个匹配的值绑定一个名字，而不仅仅是构造子的负载：
 
-```ham3
+```ctm
 boundBox: Shape -> Shape =
   (@Circle(r)) => Rectangle(2 * r, 2 * r)
   <| (rect @ Rectangle(w, h)) => rect
@@ -77,7 +77,7 @@ boundBox: Shape -> Shape =
 
 通配匹配用 `_` 来匹配任意值，用于不关心具体值的情况：
 
-```ham3
+```ctm
 orElse: (MaybeInt, MaybeInt) -> MaybeInt =
   (whole @ Some(_), _) => whole
   <| (_, b) => b
@@ -91,21 +91,21 @@ describe: Shape -> String =
 
 组合匹配允许在模式中匹配组合类型的值，并提取其键：
 
-```ham3
+```ctm
 addComb: ({ x: Int, y: Int }) -> Int =
   (@{ x, y }) => x + y
 ```
 
 也可以用 `@` 来为整个组合值绑定一个名字：
 
-```ham3
+```ctm
 addComb: ({ x: Int, y: Int }) -> Int =
   (point @ { x, y }) => point.x + point.y
 ```
 
 `@` 还能用于重命名键：
 
-```ham3
+```ctm
 swap: ({ x: Int, y: Int }) -> { x: Int, y: Int } =
   (@{ a @ x, b @ y }) => { x = b, y = a }
 ```
@@ -114,7 +114,7 @@ swap: ({ x: Int, y: Int }) -> { x: Int, y: Int } =
 
 模式匹配的表达式可以在绑定时直接匹配值，从而提取其中的部分内容。例如：
 
-```ham3
+```ctm
 @{ x, y } = { x = 1, y = 2 }
 @Some(n) = Some(42)
 
@@ -125,20 +125,20 @@ n // 42
 
 模式绑定可能会失败，此时会出现模式匹配错误：
 
-```ham3
+```ctm
 @Some(n) = None // 模式匹配错误，None 不是 Some 的构造子
 ```
 
 对组合还可以不写模式以默认绑定：
 
-```ham3
+```ctm
 @ = { x = 1, y = 2 } // x = 1, y = 2
 z@ = { a = 1, b = 2 } // z = { a = 1, b = 2 }, a = 1, b = 2
 ```
 
 `let ... in` 也可以使用模式绑定来解构值。例如：
 
-```ham3
+```ctm
 let @{ a @ x, b @ y } = { x = 3, y = 4 } in
   a + b // 7
 

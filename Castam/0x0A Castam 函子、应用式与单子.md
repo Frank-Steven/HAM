@@ -1,27 +1,27 @@
-# 0x0A ham3 函子、应用式与单子
+# 0x0A Castam 函子、应用式与单子
 
 ## Functor
 
 前面给 List 写了 `mapList`：
 
-```ham3
+```ctm
 mapList(`_ * 2`, [1, 2]) // [2, 4]
 ```
 
 Vect 也需要一样的操作：
 
-```ham3
+```ctm
 vec: Vect(2, Int) = [1, 2]
 mapVect(`_ * 2`, vec) // [2, 4]
 ```
 
 Maybe 和 Result 也各有自己的 map。
 
-它们是不同名的函数，却做着几乎相同的事：把函数作用于容器中的每一个元素。ham3 提供了 `Functor` 接口来统一它们。
+它们是不同名的函数，却做着几乎相同的事：把函数作用于容器中的每一个元素。Castam 提供了 `Functor` 接口来统一它们。
 
 先看 List 和 Maybe。它们的 map 可以放进同一个接口：
 
-```ham3
+```ctm
 Functor = interface (F: Type -> Type) => {
   map: <A: Type, B: Type>((A) -> B, F(A)) -> F(B)
 }
@@ -29,7 +29,7 @@ Functor = interface (F: Type -> Type) => {
 
 `F` 是一个类型构造器。`List`、`Maybe` 本身就是 `Type -> Type`。实现它们：
 
-```ham3
+```ctm
 mapMaybe: <A: Type, B: Type>((A) -> B, Maybe(A)) -> Maybe(B)
 mapMaybe =
   (f, @None) => None
@@ -41,7 +41,7 @@ Functor(Maybe) = impl { map = mapMaybe }
 
 现在 `map` 就可以按类型工作：
 
-```ham3
+```ctm
 map(`_ * 2`, [1, 2]) // [2, 4]
 map(`_ * 2`, Some(1)) // Some(2)
 ```
@@ -50,7 +50,7 @@ map(`_ * 2`, Some(1)) // Some(2)
 
 Vect 不是 `Type -> Type`。它的类型是 `(Nat, Type) -> Type`，有两个参数。要把一个确定长度，泛型类型的 `Vect` 填进 `F`，就需要用到类型级 lambda：
 
-```ham3
+```ctm
 mapVect: <A: Type, B: Type, n: Nat>((A) -> B, Vect(n, A)) -> Vect(n, B)
 mapVect <- <A: Type, B: Type, n: Nat>(
   (f, @Nil) => Nil
@@ -64,7 +64,7 @@ Functor((A: Type) => Vect(n, A)) = impl <n: Nat> {
 
 `Result` 也一样，只把成功值映射到成功值，失败值不变：
 
-```ham3
+```ctm
 mapResult: <A: Type, B: Type, E: Type>((A) -> B, Result(A, E)) -> Result(B, E)
 mapResult =
   (f, @Err(e)) => Err(e)
@@ -85,7 +85,7 @@ Functor((A: Type) => Result(A, E)) = impl <E: Type> {
 
 `map` 是一个容器配一个函数，`zipWith` 是两个容器配一个二元函数：
 
-```ham3
+```ctm
 Zip = interface (F: Type -> Type) => {
   zipWith: <A: Type, B: Type, C: Type>((A, B) -> C, F(A), F(B)) -> F(C)
 }
@@ -93,7 +93,7 @@ Zip = interface (F: Type -> Type) => {
 
 `List` 的 `zipWith` 截到较短的那个：
 
-```ham3
+```ctm
 zipWithList: <A: Type, B: Type, C: Type>((A, B) -> C, List(A), List(B)) -> List(C)
 zipWithList <- <A: Type, B: Type, C: Type>(
   (f, @Nil, _) => Nil
@@ -105,7 +105,7 @@ zipWithList <- <A: Type, B: Type, C: Type>(
 
 `Vect` 的 `zipWith` 要求两个向量长度相同：
 
-```ham3
+```ctm
 zipWithVect: <A: Type, B: Type, C: Type, n: Nat>(
   (A, B) -> C, Vect(n, A), Vect(n, B)
 ) -> Vect(n, C)
@@ -119,20 +119,20 @@ zipWithVect <- <A: Type, B: Type, C: Type, n: Nat>(
 
 实现：
 
-```ham3
+```ctm
 Zip(List) = impl { zipWith = zipWithList }
 Zip((A: Type) => Vect(n, A)) = impl <n: Nat> { zipWith = zipWithVect }
 ```
 
 `zip` 用 `zipWith` 把两个值配成 `Pair`：
 
-```ham3
+```ctm
 zip: <F: Type -> Type | Zip(F), A: Type, B: Type>(F(A), F(B)) -> F(Pair(A, B))
 zip = <F: Type, A: Type, B: Type>(fa, fb) =>
   zipWith((a, b) => { first = a, second = b }, fa, fb)
 ```
 
-```ham3
+```ctm
 zip([1, 2], ["a", "b"]) // [{ first = 1, second = "a" }, { first = 2, second = "b" }]
 ```
 
@@ -140,7 +140,7 @@ zip([1, 2], ["a", "b"]) // [{ first = 1, second = "a" }, { first = 2, second = "
 
 `Functor` 处理一个容器，`Zip` 处理两个容器。如果函数本身也在容器里，就要用 `Applicative`：
 
-```ham3
+```ctm
 Applicative = interface (F: Type -> Type | Functor(F)) => {
   pure: <A: Type>(A) -> F(A)
   ap: <A: Type, B: Type>(F((A) -> B), F(A)) -> F(B)
@@ -151,7 +151,7 @@ Applicative = interface (F: Type -> Type | Functor(F)) => {
 
 `Maybe` 的实现：
 
-```ham3
+```ctm
 Applicative(Maybe) = impl {
   pure = Some
   ap = (@Some(f), @Some(x)) => Some(f(x))
@@ -161,7 +161,7 @@ Applicative(Maybe) = impl {
 
 `Result` 遇到 `Err` 就短路：
 
-```ham3
+```ctm
 Applicative((A: Type) => Result(A, E)) = impl <E: Type> {
   pure = Ok
   ap = (@Ok(f), @Ok(x)) => Ok(f(x))
@@ -172,7 +172,7 @@ Applicative((A: Type) => Result(A, E)) = impl <E: Type> {
 
 `Vect` 的 `pure` 用 `replicate`，`ap` 用 `zipWithVect`：
 
-```ham3
+```ctm
 Applicative((A: Type) => Vect(n, A)) = impl <n: Nat> {
   pure = `replicate(n, _)`
   ap = (fs, xs) => zipWithVect((f, x) => f(x), fs, xs)
@@ -181,7 +181,7 @@ Applicative((A: Type) => Vect(n, A)) = impl <n: Nat> {
 
 `List` 的 `ap` 让每个函数作用到每个值：
 
-```ham3
+```ctm
 Applicative(List) = impl {
   pure = `Cons(_, Nil)`
   ap = (fs, lst) => concat(mapList((f) => mapList(f, lst), fs))
@@ -190,7 +190,7 @@ Applicative(List) = impl {
 
 注意这里的 `concat` 及下文的 `append` 是标准库里的函数，此处不做实现。
 
-```ham3
+```ctm
 x: Maybe(Int) = pure(1)   // Some(1)
 y: Vect(3, Int) = pure(1) // [1, 1, 1]
 
@@ -202,7 +202,7 @@ ap(Some(`_ * 2`), None)    // None
 
 有了 `map` 和 `ap`，可以处理一个已经在容器里的值。如果下一步的计算依赖上一步的结果，就可以用 `Monad`。`Monad` 把“先算出一个容器，再根据里面的值算出下一个容器”串起来：
 
-```ham3
+```ctm
 Monad = interface (M: Type -> Type | Applicative(M)) => {
   flatMap: <A: Type, B: Type>((A) -> M(B), M(A)) -> M(B)
 }
@@ -210,7 +210,7 @@ Monad = interface (M: Type -> Type | Applicative(M)) => {
 
 `Maybe` 和 `Result` 遇到 `None` / `Err` 就短路：
 
-```ham3
+```ctm
 flatMapMaybe: <A: Type, B: Type>((A) -> Maybe(B), Maybe(A)) -> Maybe(B)
 flatMapMaybe =
   (f, @None) => None
@@ -224,7 +224,7 @@ flatMapResult =
 
 `List` 的 `flatMap` 是 `concatMap`：
 
-```ham3
+```ctm
 flatMapList: <A: Type, B: Type>((A) -> List(B), List(A)) -> List(B)
 flatMapList <- <A: Type, B: Type>(
   (f, @Nil) => Nil
@@ -234,15 +234,15 @@ flatMapList <- <A: Type, B: Type>(
 
 实现：
 
-```ham3
+```ctm
 Monad(List) = impl { flatMap = flatMapList }
 Monad(Maybe) = impl { flatMap = flatMapMaybe }
 Monad((A: Type) => Result(A, E)) = impl <E: Type> { flatMap = flatMapResult }
 ```
 
-ham3 标准库没有给 `Vect` 实现 `Monad`。按 `List` 直觉，每个元素展开成一个新的 `Vect` 后拼接，长度会变成 `n * m`。如果强行给固定长度的 `Vect` 写 `Monad`，只能取对角线，即把 `Vect(n, Vect(n, A))` 的对角线取出来。这不是标准库想默认提供的语义。下面是一个自己实现的对角 `Monad`：
+Castam 标准库没有给 `Vect` 实现 `Monad`。按 `List` 直觉，每个元素展开成一个新的 `Vect` 后拼接，长度会变成 `n * m`。如果强行给固定长度的 `Vect` 写 `Monad`，只能取对角线，即把 `Vect(n, Vect(n, A))` 的对角线取出来。这不是标准库想默认提供的语义。下面是一个自己实现的对角 `Monad`：
 
-```ham3
+```ctm
 tailVect: <A: Type, n: Nat>(Vect(S(n), A)) -> Vect(n, A)
 tailVect = (@Cons(_, cdr)) => cdr
 
@@ -261,7 +261,7 @@ Monad((A: Type) => Vect(n, A)) = impl <n: Nat> { flatMap = flatMapVect }
 flatMap((x) => replicate(3, x + 1), Cons(1, Cons(2, Cons(3, Nil)))) // Cons(2, Cons(3, Cons(4, Nil)))
 ```
 
-```ham3
+```ctm
 flatMap((x) => Some(x + 1), Some(1)) // Some(2)
 flatMap((x) => if x > 0 then Some(x) else None, Some(1))  // Some(1)
 flatMap((x) => if x > 0 then Some(x) else None, Some(-1)) // None

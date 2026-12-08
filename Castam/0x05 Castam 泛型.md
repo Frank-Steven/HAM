@@ -1,4 +1,4 @@
-# 0x05 ham3 泛型
+# 0x05 Castam 泛型
 
 ## 类型参数
 
@@ -6,7 +6,7 @@
 
 类型参数用于定义泛型类型，它允许类型在定义时不固定，而在使用时再指定具体类型。例如，可以定义一个泛型的 `Maybe` 类型：
 
-```ham3
+```ctm
 Maybe = (A: Type) => choice { Some(A), None }
 ```
 
@@ -18,7 +18,7 @@ Maybe = (A: Type) => choice { Some(A), None }
 
 使用时，需要为 `Maybe` 指定具体类型，例如：
 
-```ham3
+```ctm
 Maybe(Int) // 等价于前面定义的 MaybeInt
 Maybe(Nat) // 等价于前面定义的 MaybeNat
 ```
@@ -27,7 +27,7 @@ Maybe(Nat) // 等价于前面定义的 MaybeNat
 
 又如，可以定义一个泛型的链表类型：
 
-```ham3
+```ctm
 List <- (A: Type) => choice { Nil, Cons(A, List(A)) }
 ```
 
@@ -35,23 +35,23 @@ List <- (A: Type) => choice { Nil, Cons(A, List(A)) }
 
 类型构造器可以有多个参数：
 
-```ham3
+```ctm
 Pair = (A: Type, B: Type) => { first: A, second: B }
 ```
 
 ## 构造泛型值
 
-```ham3
+```ctm
 empty: List(Int) = Nil
 numbers: List(Int) = Cons(1, Cons(2, Nil))
-words: List(String) = Cons("ham3", Cons("code", Nil))
+words: List(String) = Cons("Castam", Cons("code", Nil))
 answer: Maybe(Int) = Some(42)
-p: Pair(Int, String) = { first = 1, second = "ham3" }
+p: Pair(Int, String) = { first = 1, second = "Castam" }
 ```
 
 `Nil` 和 `Cons` 在使用时不需要指定类型参数，类型参数由上下文推导得出。如果上下文无法推导出类型参数，则需要显式指定。例如：
 
-```ham3
+```ctm
 x: List(Int) = Nil // Nil 的类型参数来自期望类型 List(Int)
 ```
 
@@ -59,7 +59,7 @@ x: List(Int) = Nil // Nil 的类型参数来自期望类型 List(Int)
 
 构造子本身不携带类型名字，编译器靠期望类型来定它是哪个类型。
 
-```ham3
+```ctm
 Color = choice { Red, Green, Blue }
 palette = { MoreColor = choice { Red, Green, Blue, Cyan, Yellow, Purple, Black, White } }
 
@@ -74,7 +74,7 @@ unknown = Red // 无法推导出类型，编译器会报错，因为 Color 和 M
 
 类型构造器就是一个泛型函数，不过它返回的是一个类型。更普遍地，要定义一个泛型函数，可以使用类型作为参数。例如:
 
-```ham3
+```ctm
 the: (A: Type) -> A -> A
 the = (A: Type) => (x: A) => x
 ```
@@ -85,25 +85,25 @@ the = (A: Type) => (x: A) => x
 
 使用时，需要为类型参数 `A` 指定具体类型：
 
-```ham3
+```ctm
 the(Int)(42)        // 返回 42，类型为 Int
-the(String)("ham3") // 返回 "ham3"，类型为 String
+the(String)("Castam") // 返回 "Castam"，类型为 String
 ```
 
 如果不想显式地指定类型参数，可以把参数放在 `<>` 中，例如：
 
-```ham3
+```ctm
 id: <A: Type>(A) -> A
 id = <A>(x) => x
 
 id(1)       // A 是 Int
-id("ham3")  // A 是 String
+id("Castam")  // A 是 String
 id<Int>(42) // 显式指定 A
 ```
 
 对于泛型的 `List`，可以定义类似的泛型函数：
 
-```ham3
+```ctm
 length: <A: Type>(List(A)) -> Nat
 length <- <A: Type>(
   (@Nil) => Z
@@ -137,7 +137,7 @@ mapList(`_ * 2`, numbers) // Cons(2, Cons(4, Nil))
 
 泛型类型也有命名空间，但其命名空间挂在类型构造器上，不是每个实例：
 
-```ham3
+```ctm
 Box = (A: Type) => newtype { value: A }
 
 Box {
@@ -149,7 +149,7 @@ Box {
 }
 ```
 
-```ham3
+```ctm
 Box.make(1)                   // { value = 1 }
 Box.map(`_ * 2`, Box.make(1)) // { value = 2 }
 ```

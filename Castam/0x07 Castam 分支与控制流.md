@@ -1,10 +1,10 @@
-# 0x07 ham3 分支与控制流
+# 0x07 Castam 分支与控制流
 
 ## Bool 类型
 
-在 ham3 中，`Bool` 的定义为：
+在 Castam 中，`Bool` 的定义为：
 
-```ham3
+```ctm
 Bool = newtype choice { newtype True, newtype False }
 ```
 
@@ -12,7 +12,7 @@ Bool = newtype choice { newtype True, newtype False }
 
 可以用模式匹配来消去 `Bool`：
 
-```ham3
+```ctm
 not: Bool -> Bool =
   (@False) => True
   <| (@True) => False
@@ -24,7 +24,7 @@ not: Bool -> Bool =
 
 `if` 表达式是另一种消去 `Bool` 的方式：
 
-```ham3
+```ctm
 not: Bool -> Bool =
   b => if b then False else True
 ```
@@ -33,7 +33,7 @@ not: Bool -> Bool =
 
 `if` 表达式可以嵌套使用，从而实现多分支的条件判断：
 
-```ham3
+```ctm
 or3: (Bool, Bool, Bool) -> Bool =
   (a, b, c) =>
     if a then
@@ -46,7 +46,7 @@ or3: (Bool, Bool, Bool) -> Bool =
 
 有时模式匹配可读性更优：
 
-```ham3
+```ctm
 or3: (Bool, Bool, Bool) -> Bool =
   (@False, @False, @False) => False
   <| _ => True
@@ -54,7 +54,7 @@ or3: (Bool, Bool, Bool) -> Bool =
 
 `if` 表达式的条件表达式必须是 `Bool` 类型，两个分支必须都存在，且为相同类型，否则会导致类型错误：
 
-```ham3
+```ctm
 if 1 then 0 else 1      // 错误：1 不是 Bool
 if True then 0          // 错误：缺少 else
 if True then 0 else "x" // 错误：两个分支类型不同
@@ -64,7 +64,7 @@ if True then 0 else "x" // 错误：两个分支类型不同
 
 `Bool` 最常见的来源是比较运算：
 
-```ham3
+```ctm
 1 == 1  // True
 1 == 2  // False
 1 != 2  // True
@@ -78,7 +78,7 @@ if True then 0 else "x" // 错误：两个分支类型不同
 
 可以用 `if` 表达式来实现一个安全的整数相除函数：
 
-```ham3
+```ctm
 safeDiv: (Int, Int) -> Result(Int, String) =
   (x, y) =>
     if y == 0 then

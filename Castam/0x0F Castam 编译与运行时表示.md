@@ -1,8 +1,8 @@
-# 0x0F ham3 编译与运行时表示
+# 0x0F Castam 编译与运行时表示
 
 ## 类型层和值层
 
-ham3 在编译时分类型层和值层。
+Castam 在编译时分类型层和值层。
 
 类型层在编译期，负责类型、索引、证明、类型级计算。值层在运行期，负责真正的值和函数调用。
 
@@ -16,7 +16,7 @@ ham3 在编译时分类型层和值层。
 
 类型参数运行时不存在：
 
-```ham3
+```ctm
 id: <A: Type>(A) -> A
 ```
 
@@ -24,7 +24,7 @@ id: <A: Type>(A) -> A
 
 类型索引也擦除：
 
-```ham3
+```ctm
 Vect(3, Int)
 ```
 
@@ -34,7 +34,7 @@ Vect(3, Int)
 
 证明也擦除：
 
-```ham3
+```ctm
 plusComm: (n: Nat, m: Nat) -> erase Equal(plus(n, m), plus(m, n))
 ```
 
@@ -42,7 +42,7 @@ plusComm: (n: Nat, m: Nat) -> erase Equal(plus(n, m), plus(m, n))
 
 `erase` 值参数运行时也不存在：
 
-```ham3
+```ctm
 lengthVect: <A: Type, n: erase Nat>(Vect(n, A)) -> Nat
 ```
 
@@ -54,7 +54,7 @@ lengthVect: <A: Type, n: erase Nat>(Vect(n, A)) -> Nat
 
 多分支 `choice` 需要 tag：
 
-```ham3
+```ctm
 Maybe = (A: Type) => choice { Some(A), None }
 ```
 
@@ -67,7 +67,7 @@ Some(x) -> tag 1, payload x
 
 单分支不需要 tag：
 
-```ham3
+```ctm
 Wrap = (A: Type) => choice { Mk(A) }
 ```
 
@@ -79,13 +79,13 @@ Wrap = (A: Type) => choice { Mk(A) }
 
 组合按键的顺序布局：
 
-```ham3
+```ctm
 Person = { name: String, age: Int }
 ```
 
 `name` 在前，`age` 在后。后面的键可以依赖前面的键：
 
-```ham3
+```ctm
 SizedVect = (A: Type) => { n: Nat, vec: Vect(n, A) }
 ```
 
@@ -93,7 +93,7 @@ SizedVect = (A: Type) => { n: Nat, vec: Vect(n, A) }
 
 被 `erase` 的键不占空间：
 
-```ham3
+```ctm
 { n: erase Nat, xs: Vect(n, A) }
 ```
 
@@ -105,7 +105,7 @@ SizedVect = (A: Type) => { n: Nat, vec: Vect(n, A) }
 
 `newtype` 组合和底层组合布局相同：
 
-```ham3
+```ctm
 A = newtype { q: Int, r: Int }
 ```
 
@@ -135,7 +135,7 @@ A = newtype { q: Int, r: Int }
 
 `lengthVect` 的 `n` 被擦除，运行时只能沿 `Nil` / `Cons` 重新数长度，O(n)：
 
-```ham3
+```ctm
 lengthVect: <A: Type, n: erase Nat>(Vect(n, A)) -> Nat
 ```
 

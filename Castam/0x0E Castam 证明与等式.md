@@ -1,4 +1,4 @@
-# 0x0E ham3 证明与等式
+# 0x0E Castam 证明与等式
 
 ## 命题即类型
 
@@ -8,9 +8,9 @@
 
 ## 等式类型
 
-在 ham3 中，最简单的命题是等式。`Equal(x, y)` 是一个表示 `x` 等于 `y` 的类型，它的值就是 `x` 等于 `y` 的证明。如果 `x` 与 `y` 不相等，那就不会有这个类型的值。
+在 Castam 中，最简单的命题是等式。`Equal(x, y)` 是一个表示 `x` 等于 `y` 的类型，它的值就是 `x` 等于 `y` 的证明。如果 `x` 与 `y` 不相等，那就不会有这个类型的值。
 
-```ham3
+```ctm
 Equal: <A: Type>(A, A) -> Type
 ```
 
@@ -20,13 +20,13 @@ Equal: <A: Type>(A, A) -> Type
 
 等式的证明只有一个构造子：
 
-```ham3
+```ctm
 Refl: <A: Type, x: A>(erase Equal(x, x))
 ```
 
 `Refl` 不带参数，`A` 和 `x` 由期望类型推断。`Refl` 表示 `x` 与 `x` 相等的证明，显然这是恒成立的。`erase` 表示这个证明只在类型检查时存在，运行时不占空间。
 
-```ham3
+```ctm
 oneEqOne: erase Equal(1, 1)
 oneEqOne = Refl
 ```
@@ -35,14 +35,14 @@ oneEqOne = Refl
 
 `plus(Z, m)` 也能直接 `Refl`：
 
-```ham3
+```ctm
 plusZLeft: (m: Nat) -> erase Equal(plus(Z, m), m)
 plusZLeft = (m) => Refl
 ```
 
 回顾一下 `plus` 的定义：
 
-```ham3
+```ctm
 plus: (Nat, Nat) -> Nat
 plus <- (@Z, b) => b
      <| (@S(a), b) => S(plus(a, b))
@@ -54,13 +54,13 @@ plus <- (@Z, b) => b
 
 `plus(n, Z) = n` 不能直接 `Refl`，因为 `plus(n, Z)` 不会自动归约成 `n`。
 
-```ham3
+```ctm
 plusZRight: (n: Nat) -> erase Equal(plus(n, Z), n)
 ```
 
 先写 `Z` 分支：
 
-```ham3
+```ctm
 plusZRight <- (@Z) => Refl
            <| (@S(n)) => ?
 ```
@@ -87,7 +87,7 @@ Equal(plus(k, Z), k)
 
 目标正好是归纳假设的两边各套一个 `S`。这里需要一个东西，把 `Equal(a, b)` 变成 `Equal(S(a), S(b))`。这个东西叫 `cong`：
 
-```ham3
+```ctm
 cong: <A: Type, B: Type, x: A, y: A>(
   f: (A) -> B, erase Equal(x, y)
 ) -> Equal(f(x), f(y))
@@ -97,7 +97,7 @@ cong: <A: Type, B: Type, x: A, y: A>(
 
 所以 `S(k)` 分支写成：
 
-```ham3
+```ctm
 plusZRight <- (@Z) => Refl
            <| (@S(k)) => cong(S, plusZRight(k))
 ```
@@ -108,7 +108,7 @@ plusZRight <- (@Z) => Refl
 
 再看一条引理：
 
-```ham3
+```ctm
 plusS: (n: Nat, m: Nat) -> erase Equal(plus(n, S(m)), S(plus(n, m)))
 plusS <- (@Z, m) => Refl
       <| (@S(k), m) => cong(S, plusS(k, m))
@@ -118,19 +118,19 @@ plusS <- (@Z, m) => Refl
 
 当 `n = S(k)` 时，`plus(S(k), S(m))` 展开成：
 
-```ham3
+```ctm
 S(plus(k, S(m)))
 ```
 
 而 `S(plus(S(k), m))` 展开成：
 
-```ham3
+```ctm
 S(S(plus(k, m)))
 ```
 
 `plusS(k, m)` 说的是 `Equal(plus(k, S(m)), S(plus(k, m)))`。两边套上 `S`：
 
-```ham3
+```ctm
 Equal(S(plus(k, S(m))), S(S(plus(k, m))))
 ```
 
@@ -140,7 +140,7 @@ Equal(S(plus(k, S(m))), S(S(plus(k, m))))
 
 `sym` 是 symmetry（对称性）的缩写，用来交换等式的两边：
 
-```ham3
+```ctm
 sym: <A: Type, x: A, y: A>(erase Equal(x, y)) -> Equal(y, x)
 
 sym(plusZRight(m))
@@ -151,7 +151,7 @@ sym(plusZRight(m))
 
 `trans` 是 transitivity（传递性）的缩写，用来把两条等式接起来：
 
-```ham3
+```ctm
 trans: <A: Type, x: A, y: A, z: A>(
   erase Equal(x, y), erase Equal(y, z)
 ) -> Equal(x, z)
@@ -166,7 +166,7 @@ trans(plusZLeft(m), sym(plusZRight(m)))
 
 `rewrite` 用一条等式改写目标：
 
-```ham3
+```ctm
 rewrite: <A: Type, x: A, y: A, P: A -> Type>(
   erase Equal(x, y), P(x)
 ) -> P(y)
@@ -176,7 +176,7 @@ rewrite: <A: Type, x: A, y: A, P: A -> Type>(
 
 对 `plus` 的交换律的证明可以写成：
 
-```ham3
+```ctm
 plusComm: (n: Nat, m: Nat) -> erase Equal(plus(n, m), plus(m, n))
 plusComm <- (@Z, m) => sym(plusZRight(m))
          <| (@S(k), m) =>
@@ -208,14 +208,14 @@ Equal(S(plus(m, k)), S(plus(m, k)))
 
 把这两步写在一起，就是：
 
-```ham3
+```ctm
 rewrite(plusComm(k, m),
   rewrite(plusS(m, k), Refl))
 ```
 
 嵌套 `rewrite` 的顺序是外层先改写，内层再改写，`Refl` 最后。步骤多了容易看晕，可以用 `let` 给证明命名：
 
-```ham3
+```ctm
 plusComm <- (@S(k), m) =>
   let {
     ih = plusComm(k, m),
@@ -229,7 +229,7 @@ plusComm <- (@S(k), m) =>
 
 `Dec` 是 decidable（可判定的）的缩写，表示一个命题是否可判定：
 
-```ham3
+```ctm
 Dec: (A: Type) -> Type
 Dec = (A: Type) => choice { Yes(A), No((A) -> Void) }
 ```
@@ -241,30 +241,30 @@ Dec = (A: Type) => choice { Yes(A), No((A) -> Void) }
 
 等式也可以判定：
 
-```ham3
+```ctm
 decEq11: Dec(Equal(1, 1))
 decEq11 = Yes(Refl)
 ```
 
 `1` 和 `1` 归一化后相同，`Refl` 能证明 `Equal(1, 1)`。
 
-`No` 的负载是一个函数。`Equal(1, 2)` 没有证明，所以这个函数的分支不可能执行。HAM 用 `impossible` 标记不可能分支：
+`No` 的负载是一个函数。`Equal(1, 2)` 没有证明，所以这个函数的分支不可能执行。Castam 用 `impossible` 标记不可能分支：
 
-```ham3
+```ctm
 no12: Equal(1, 2) -> Void
 no12 = (@Refl) => impossible
 ```
 
 `impossible` 表示这个分支不可能到达。编译器会检查 `@Refl` 确实匹配不了 `Equal(1, 2)`，此时相当于分支返回 `Void`。
 
-```ham3
+```ctm
 decEq12: Dec(Equal(1, 2))
 decEq12 = No(no12)
 ```
 
 自然数等式的判定可以写完整。先写两个“构造子不同”的反证：
 
-```ham3
+```ctm
 noZS: (k: Nat) -> Equal(Z, S(k)) -> Void
 noZS = (k, @Refl) => impossible
 
@@ -276,7 +276,7 @@ noSZ = (k, @Refl) => impossible
 
 `S(k)` 和 `S(j)` 的分支要先知道 `S` 是单射：
 
-```ham3
+```ctm
 sInjective: <k: Nat, j: Nat>(Equal(S(k), S(j))) -> Equal(k, j)
 sInjective = <k, j>(@Refl) => Refl
 ```
@@ -285,7 +285,7 @@ sInjective = <k, j>(@Refl) => Refl
 
 有了 `sInjective`，`noSS` 可以写成：
 
-```ham3
+```ctm
 noSS: <k: Nat, j: Nat>(c: Equal(k, j) -> Void)
    -> Equal(S(k), S(j)) -> Void
 noSS = <k, j>(c, p) => c(sInjective(p))
@@ -295,7 +295,7 @@ noSS = <k, j>(c, p) => c(sInjective(p))
 
 现在 `decEqNat` 可以写完整：
 
-```ham3
+```ctm
 decEqNat: (n: Nat, m: Nat) -> Dec(Equal(n, m))
 decEqNat <- (@Z, Z) => Yes(Refl)
           <| (@Z, S(k)) => No(noZS(k))
@@ -313,7 +313,7 @@ decEqNat <- (@Z, Z) => Yes(Refl)
 
 refinement 是“类型 + 谓词”。比如“等于 1 的整数”可以写成：
 
-```ham3
+```ctm
 One: (Int) -> Type
 One = (x) => Equal(x, 1)
 

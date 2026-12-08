@@ -1,4 +1,4 @@
-# 0xFF ham3 术语表与索引
+# 0xFF Castam 术语表与索引
 
 ## 术语
 
@@ -39,10 +39,10 @@
 | `Actor`                 | 并发计算单元                                         | `Actor(M)` 是句柄                      |
 | `Channel`               | 消息通道                                             | `Channel(A)` 是普通句柄                |
 | `mailbox`               | `actor` 的消息队列                                   | 按发送顺序处理                         |
-| 模块                    | 一个 `.ham3` 文件                                    | 文件名是模块名                         |
+| 模块                    | 一个 `.ctm` 文件                                     | 文件名是模块名                         |
 | `export` / `exportImpl` | 导出值和实现                                         | 模块最后                               |
 | `import` / `importImpl` | 导入值和实现                                         | 字符串路径                             |
-| `project.ham3`          | 项目清单                                             | 根目录、库、入口                       |
+| `project.ctm`           | 项目清单                                             | 根目录、库、入口                       |
 
 ## 关键字
 
@@ -70,7 +70,7 @@
 
 ### 绑定
 
-```ham3
+```ctm
 x = 1                 // 非递归；RHS 同名从外部找
 f <- (@Z) => 0        // 递归；RHS 同名指向自身
 x: Int = 1            // 类型标注
@@ -78,7 +78,7 @@ x: Int = 1            // 类型标注
 
 ### 函数
 
-```ham3
+```ctm
 inc: (Int) -> Int = (x) => x + 1
 id: <A: Type>(A) -> A = <A>(x) => x
 add: (Int, Int) -> Int = (x, y) => x + y
@@ -86,7 +86,7 @@ add: (Int, Int) -> Int = (x, y) => x + y
 
 ### 组合
 
-```ham3
+```ctm
 Person = { name: String, age: Int }
 p = { name = "ham", age = 3 }
 p.name
@@ -94,7 +94,7 @@ p.name
 
 ### 类型命名空间
 
-```ham3
+```ctm
 PIN = newtype String
 
 PIN {
@@ -110,14 +110,14 @@ normalize = (s) => trim(toLower(s)) where String
 
 ### 变体
 
-```ham3
+```ctm
 Maybe = (A: Type) => choice { Some(A), None }
 x: Maybe(Int) = Some(3)
 ```
 
 ### 模式
 
-```ham3
+```ctm
 (@Some(x)) => x
 (@Cons(car, cdr)) => car
 @{ x, y } = p
@@ -125,7 +125,7 @@ x: Maybe(Int) = Some(3)
 
 ### 分支和管道
 
-```ham3
+```ctm
 value |> f
 
 (@Some(x)) => x
@@ -134,7 +134,7 @@ value |> f
 
 ### 多重性
 
-```ham3
+```ctm
 affine World(M)(s)
 linear File
 erase Nat
@@ -142,14 +142,14 @@ erase Nat
 
 ### 接口
 
-```ham3
+```ctm
 Eq = interface (A: Type) => { eq: (A, A) -> Bool }
 Eq(Int) = impl { eq = eqInt }
 ```
 
 ### 模块
 
-```ham3
+```ctm
 color = import("src/color")
 @{ Color } = import("src/color")
 importImpl "src/color"

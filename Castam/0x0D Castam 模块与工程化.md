@@ -1,24 +1,24 @@
-# 0x0D ham3 模块与工程化
+# 0x0D Castam 模块与工程化
 
 ## 模块
 
-程序小的时候，所有定义放在一个文件里就够了。程序变大之后，一个文件会变得很长，不同的东西混在一起。ham3 用模块来分文件。
+程序小的时候，所有定义放在一个文件里就够了。程序变大之后，一个文件会变得很长，不同的东西混在一起。Castam 用模块来分文件。
 
-一个 `.ham3`文件就是一个模块。文件名就是模块名：
+一个 `.ctm` 文件就是一个模块。文件名就是模块名：
 
-```ham3
-// color.ham3
+```ctm
+// color.ctm
 Color = choice { Red, Green, Blue }
 ```
 
-`color.ham3` 就是模块 `color`，对于放在子目录里的文件，模块名是相对搜索根的路径。例如 `src/util/color.ham3` 就是模块 `"src/util/color"`。
+`color.ctm` 就是模块 `color`，对于放在子目录里的文件，模块名是相对搜索根的路径。例如 `src/util/color.ctm` 就是模块 `"src/util/color"`。
 
 ## 导出
 
 模块里的顶层定义默认是私有的，只有用 `export` 或 `exportImpl` 显式导出，才能在模块外访问：
 
-```ham3
-// color.ham3
+```ctm
+// color.ctm
 Color = choice { Red, Green, Blue }
 
 Eq(Color) = impl {
@@ -55,8 +55,8 @@ export { Color, describe }
 
 泛型实现的导出需要在 `exportImpl` 中把类型及约束写全：
 
-```ham3
-// src/util/box.ham3
+```ctm
+// src/util/box.ctm
 Box = (A: Type) => choice { Boxed(A) }
 
 Eq(Box(A)) = impl <A: Type | Eq(A)> {
@@ -74,7 +74,7 @@ exportImpl {
 
 用 `import` 来导入一个模块。`import` 很像一个函数：
 
-```ham3
+```ctm
 color = import("src/util/color")
 // color = { Color = choice { Red, Green, Blue }, describe = Color -> String }
 ```
@@ -83,19 +83,19 @@ color = import("src/util/color")
 
 可以用模式绑定来解构模块，语法与正常的模式绑定没有差别：
 
-```ham3
+```ctm
 @{ Color } = import("src/util/color")
 // Color = choice { Red, Green, Blue }
 // describe 无法访问
 ```
 
-```ham3
+```ctm
 color @ { Color } = import("src/util/color")
 // Color = choice { Red, Green, Blue }
 // color = { Color = choice { Red, Green, Blue }, describe = Color -> String }
 ```
 
-```ham3
+```ctm
 @ = import("src/util/color")
 // Color = choice { Red, Green, Blue }
 // describe = Color -> String
@@ -103,7 +103,7 @@ color @ { Color } = import("src/util/color")
 
 `import` 也可以放在模块的任意位置：
 
-```ham3
+```ctm
 describe = import("src/util/color").describe
 ```
 
@@ -111,7 +111,7 @@ describe = import("src/util/color").describe
 
 `import` 无法导入实现，要导入实现，需要使用 `importImpl`。`importImpl` 的语法与 `import` 不同，它并不像一个函数：
 
-```ham3
+```ctm
 @ = import("src/util/color")
 importImpl "src/util/color"
 
@@ -126,8 +126,8 @@ importImpl "src/util/color"
 
 重导出是指在一个模块中导入另一个模块的定义，然后再通过 `export` 或 `exportImpl` 导出，使其在模块外可见。例如：
 
-```ham3
-// src/util/index.ham3
+```ctm
+// src/util/index.ctm
 importImpl "src/util/color"
 importImpl "src/util/box"
 
@@ -158,14 +158,14 @@ export {
 
 其余的模块按需引入：
 
-```ham3
+```ctm
 M = import("std/map")
 importImpl "std/map"
 ```
 
 `import("std/map")` 返回模块导出的组合：`M.Map` 是类型，`M.insert` 是函数。也可以只接需要的名字：
 
-```ham3
+```ctm
 @{ Map, insert } = import("std/map")
 ```
 
@@ -175,26 +175,26 @@ importImpl "std/map"
 
 ## 项目清单
 
-当一个项目的文件多了以后，需要告诉编译器项目的根在哪里。项目根放一个 `project.ham3` 文件：
+当一个项目的文件多了以后，需要告诉编译器项目的根在哪里。项目根放一个 `project.ctm` 文件：
 
-```ham3
-// project.ham3
+```ctm
+// project.ctm
 export {
   name = "coins",
   root = ".",
   lib = ["lib"],
-  main = "src/main.ham3",
+  main = "src/main.ctm",
   entry = "main"
 }
 ```
 
 其中，`name` 定义了项目的名称；`root` 定义了项目的根目录，这是 `import` 和 `importImpl` 模块时的基准路径；`lib` 定义了库文件所在的目录列表；`main` 定义了主文件；`entry` 定义了程序的入口函数。
 
-所有键都可以省略。`name` 默认是清单所在的目录名；`root` 默认是清单所在的目录；`lib` 默认是空列表；`main` 和 `entry` 没有默认值。`main` 省略时，`ham3 run` 必须显式给入口文件；`entry` 省略时，入口文件的 `export` 值本身就是入口函数。
+所有键都可以省略。`name` 默认是清单所在的目录名；`root` 默认是清单所在的目录；`lib` 默认是空列表；`main` 和 `entry` 没有默认值。`main` 省略时，`castam run` 必须显式给入口文件；`entry` 省略时，入口文件的 `export` 值本身就是入口函数。
 
 清单也是程序，会以脚本的形式运行。它自己的 `import` 和 `importImpl` 只按清单所在目录和全局 `lib` 解析，不能用它自己还没求值出的 `root` 和 `lib`。清单里的神谕调用会真的执行，构建结果可能依赖运行环境。清单的 `export` 和 `exportImpl` 不会进入项目的模块系统，其它模块无法 `import` 及 `importImpl` 清单导出的内容。
 
-全局 `lib` 默认是 `~/.ham3/lib`，可以用环境变量 `HAM3_LIB` 换成别的目录或一组目录，分隔符和系统 `PATH` 一样。查找顺序是 `root -> lib -> 全局 lib -> 内置神谕`。
+全局 `lib` 默认是 `~/.castam/lib`，可以用环境变量 `CASTAM_LIB` 换成别的目录或一组目录，分隔符和系统 `PATH` 一样。查找顺序是 `root -> lib -> 全局 lib -> 内置神谕`。
 
 ## 入口
 
@@ -202,27 +202,27 @@ export {
 
 如果 `entry` 有值，则入口文件必须 `export` 一个组合，`entry` 值对应了组合中的某个键名：
 
-```ham3
-// src/main.ham3
+```ctm
+// src/main.ctm
 os = import("os")
 
 main: affine OSWorld(Ready) -> affine OSWorld(Done)
 main = (w0) =>
-  w0 |> os.start |> os.print("Hello, ham3!") |> os.exit
+  w0 |> os.start |> os.print("Hello, Castam!") |> os.exit
 
 export { main }
 ```
 
-```ham3
-// project.ham3
+```ctm
+// project.ctm
 export {
   root = ".",
-  main = "src/main.ham3",
+  main = "src/main.ctm",
   entry = "main"
 }
 ```
 
-如果 `entry` 省略，入口文件的 `export` 值本身就应是入口函数。把上面的 `export { main }` 换成 `export main`，再删掉 `project.ham3` 里的 `entry`，效果一样。
+如果 `entry` 省略，入口文件的 `export` 值本身就应是入口函数。把上面的 `export { main }` 换成 `export main`，再删掉 `project.ctm` 里的 `entry`，效果一样。
 
 入口函数的类型统一是 `affine OSWorld(Ready) -> affine OSWorld(Done)`。运行时把 `affine OSWorld(Ready)` 令牌交给它，执行返回的 `affine OSWorld(Done)` 链。
 
@@ -234,4 +234,4 @@ export {
 
 `entry` 写的名字在入口文件的 `export` 组合里找不到，或者类型不是 `affine OSWorld(Ready) -> affine OSWorld(Done)`，都会在编译时报错。
 
-`main` 省略时，`ham3 run` 必须显式给入口文件；`entry` 仍然按上面的规则生效。命令行显式给了文件时，以命令行为准，`main` 被覆盖，`entry` 仍然生效。
+`main` 省略时，`castam run` 必须显式给入口文件；`entry` 仍然按上面的规则生效。命令行显式给了文件时，以命令行为准，`main` 被覆盖，`entry` 仍然生效。

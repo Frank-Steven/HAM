@@ -1,12 +1,12 @@
-# 0x02 ham3 组合
+# 0x02 Castam 组合
 
 ## 组合类型
 
-在 ham3 中，组合类型是一组固定的有序键值对，也称为记录类型。
+在 Castam 中，组合类型是一组固定的有序键值对，也称为记录类型。
 
 定义组合类型时，需要指定每个键的名称和类型，整个组合类型用花括号 `{}` 包裹，键值对之间用逗号分隔。例如：
 
-```ham3
+```ctm
 Person = { name: String, age: Int }
 ```
 
@@ -20,13 +20,13 @@ Person = { name: String, age: Int }
 
 组合也称组合值，是类型为组合类型的值。组合值字面量使用花括号 `{}` 包裹，键与值之间用等号 `=` 连接，键值对之间用逗号分隔：
 
-```ham3
+```ctm
 { name = "Alice", age = 30 }
 ```
 
 组合也是值，它可以作为函数的返回值、传递给函数、绑定到名称：
 
-```ham3
+```ctm
 divmod: (Int, Int) -> { q: Int, r: Int }
 divmod = (a, b) => { q = a / b, r = a % b }
 
@@ -39,7 +39,7 @@ ageOf(bob) // 25
 
 组合还能互相嵌套：
 
-```ham3
+```ctm
 Point = { x: Int, y: Int }
 Circle = { center: Point, radius: Int }
 circle: Circle = { center = { x = 0, y = 0 }, radius = 5 }
@@ -53,7 +53,7 @@ circle: Circle = { center = { x = 0, y = 0 }, radius = 5 }
 
 组合的类型匹配要求组合的键名称、类型以及顺序都必须与组合类型定义一致，且键的个数也必须相同。例如：
 
-```ham3
+```ctm
 Person = { name: String, age: Int }
 p1: Person = { name = "Alice", age = 30 }                    // 正确
 p2: Person = { age = 30, name = "Alice" }                    // 错误，键顺序不匹配
@@ -65,14 +65,14 @@ p4: Person = { name = "Alice", age = 30, gender = "female" } // 错误，键的�
 
 在组合外部，可以用 `.` 来访问组合的键，这被称为组合的投影。例如：
 
-```ham3
+```ctm
 bob.name // "Bob"
 bob.age  // 25
 ```
 
 在组合内部，可以通过键名直接访问对应的值。例如：
 
-```ham3
+```ctm
 { x = 1, y = x } // { x = 1, y = 1 }
 ```
 
@@ -80,7 +80,7 @@ bob.age  // 25
 
 要访问组合的键，不一定要使用投影。`let ... in` 和 `where` 可以用来对组合进行局部绑定。例如：
 
-```ham3
+```ctm
 let { x = 1, y = 2 } in x + y // 3
 x + y where { x = 1, y = 2 }  // 3
 
@@ -92,7 +92,7 @@ inc(age) where bob  // 26
 
 局部绑定还会遮蔽外部同名的键：
 
-```ham3
+```ctm
 x = 1
 
 let { x = x + 1 } in x // 2
@@ -107,7 +107,7 @@ let { x = x + 1 } in x // 3
 
 独特类型用 `newtype` 定义，每个 `newtype` 都会产生一个独特的类型身份。独特类型用在组合上时，即使键的名称和类型相同，也会被视为不同的类型：
 
-```ham3
+```ctm
 Comb = { x: Int, y: Int }
 Comb1 = newtype { x: Int, y: Int } // 也可写成 Comb1 = newtype Comb
 Comb2 = newtype { x: Int, y: Int } // 也可写成 Comb2 = newtype Comb1
@@ -117,7 +117,7 @@ PIN = newtype String
 
 使用 `as` 构造或显式转换独特组合：
 
-```ham3
+```ctm
 c1: Comb1 = { x = 1, y = 2 } as Comb1
 c2: Comb2 = { x = 3, y = 4 } as Comb2
 pin: PIN = "1234" as PIN
@@ -142,7 +142,7 @@ f1(c2 as Comb1)               // 正确，独特组合允许显式转换
 
 独特类型有稳定的类型身份，可以挂一组类型命名空间。用 `类型名 {}` 定义命名空间，用 `类型名.名字` 访问命名空间中的键。结构类型（比如普通组合）没有稳定身份，不能挂类型命名空间：
 
-```ham3
+```ctm
 PIN = newtype String
 
 PIN {
@@ -153,7 +153,7 @@ PIN {
 
 `newtype` 组合也可以：
 
-```ham3
+```ctm
 Comb1 = newtype { x: Int, y: Int }
 
 Comb1 {
@@ -168,7 +168,7 @@ Comb1 {
 
 访问就是键的投影：
 
-```ham3
+```ctm
 Comb1.norm({ x = 3, y = 4 } as Comb1) // 25
 Comb1.origin                          // { x = 0, y = 0 }
 c: Comb1.Coords = { x = 1, y = 2 }
@@ -178,7 +178,7 @@ c: Comb1.Coords = { x = 1, y = 2 }
 
 既然它是组合，就可以像模块一样解构：
 
-```ham3
+```ctm
 @ = PIN
 
 valid = isValid("1234" as PIN)
@@ -186,14 +186,14 @@ valid = isValid("1234" as PIN)
 
 `@ = PIN` 把 `PIN` 里的名字全部拿进来；只想要一个，写 `@{ isValid } = PIN`。类型名出现在绑定位置时，指的就是它的命名空间；出现在其它位置，仍然是类型。命名空间里的类型也能这样接：
 
-```ham3
+```ctm
 @{ Coords } = Comb1
 c: Coords = { x = 1, y = 2 }
 ```
 
 `where` 也可以直接写类型名，把这个命名空间解构到当前表达式：
 
-```ham3
+```ctm
 isValid("1234" as PIN) where PIN
 ```
 

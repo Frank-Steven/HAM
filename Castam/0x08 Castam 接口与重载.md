@@ -1,12 +1,12 @@
-# 0x08 ham3 接口与重载
+# 0x08 Castam 接口与重载
 
 ## 接口与实现
 
-在 ham3 中，接口用于定义一组方法的集合。具体的类型想要实现这些方法，需要通过 `impl` 关键字来提供接口的实现。之后泛型函数就可以通过约束来使用这些方法。
+在 Castam 中，接口用于定义一组方法的集合。具体的类型想要实现这些方法，需要通过 `impl` 关键字来提供接口的实现。之后泛型函数就可以通过约束来使用这些方法。
 
 内建的 `Eq` 接口就用于表示可比较相等的类型：
 
-```ham3
+```ctm
 Eq = interface (A: Type) => {
   eq: (A, A) -> Bool
 }
@@ -16,7 +16,7 @@ Eq = interface (A: Type) => {
 
 要实现 `Eq` 接口，需要使用 `impl` 关键字提供方法集合的实现：
 
-```ham3
+```ctm
 Color = choice { Red, Green, Blue }
 
 Eq(Color) = impl {
@@ -33,7 +33,7 @@ Eq(Color) = impl {
 
 在函数定义中，可以对类型参数进行约束，要求其实现特定的接口。例如：
 
-```ham3
+```ctm
 Show = interface (A: Type) => {
   show: (A) -> String
 }
@@ -50,7 +50,7 @@ hello: <A: Type | Show(A)>(A) -> String = <A>(x) => "Hello, " + show(x)
 
 这里的 `<A: Type | Show(A)>` 表示类型参数 `A` 必须实现 `Show` 接口。`|` 左侧与隐式泛型的语法一致，右侧则用于接口约束。
 
-```ham3
+```ctm
 hello(Red) // "Hello, Red"
 ```
 
@@ -58,14 +58,14 @@ hello(Red) // "Hello, Red"
 
 多个约束之间用 `&` 分隔：
 
-```ham3
+```ctm
 showEq: <A: Type | Show(A) & Eq(A)>(A, A) -> String = <A>(x, y) =>
   show(x) + (if eq(x, y) then " == " else " != ") + show(y)
 ```
 
 还可以对实现接口的类型进行约束：
 
-```ham3
+```ctm
 Ord = interface (A: Type | Eq(A)) => {
   less: (A, A) -> Bool
 }
@@ -73,7 +73,7 @@ Ord = interface (A: Type | Eq(A)) => {
 
 则实现 `Ord` 接口的类型必须先实现 `Eq` 接口。在写约束时，如果已有 `Ord` 约束，则编译器会自动推导出 `Eq` 约束，无需再显式写出：
 
-```ham3
+```ctm
 Ord(Color) = impl {
   less =
     (@Red, @Green) => True
@@ -88,7 +88,7 @@ showOrd: <A: Type | Ord(A) & Show(A)>(A, A) -> String = <A>(x, y) =>
 
 ## 运算符重载
 
-在 ham3 中，大多数运算符都是接口的语法糖，实现了相应的接口就等同于重载了该运算符。
+在 Castam 中，大多数运算符都是接口的语法糖，实现了相应的接口就等同于重载了该运算符。
 
 ### 重载比较运算符
 
@@ -104,7 +104,7 @@ showOrd: <A: Type | Ord(A) & Show(A)>(A, A) -> String = <A>(x, y) =>
 
 实现 `Add` 接口可以重载 `+` 运算符：
 
-```ham3
+```ctm
 Add = interface (A: Type) => {
   add: (A, A) -> A
 }
@@ -112,15 +112,15 @@ Add = interface (A: Type) => {
 
 `a + b` 等价于 `add(a, b)`。`String` 的 `+` 也走 `Add(String)`：
 
-```ham3
+```ctm
 Add(String) = impl { add = concat }
 
-"Hello, " + "ham3" // "Hello, ham3"
+"Hello, " + "Castam" // "Hello, Castam"
 ```
 
 实现 `Mul` 接口可以重载 `*` 运算符：
 
-```ham3
+```ctm
 Mul = interface (A: Type) => {
   mul: (A, A) -> A
 }
@@ -130,7 +130,7 @@ Mul = interface (A: Type) => {
 
 实现 `Neg` 接口可以重载一元负号 `-` 运算符：
 
-```ham3
+```ctm
 Neg = interface (A: Type) => {
   neg: (A) -> A
 }
@@ -140,7 +140,7 @@ Neg = interface (A: Type) => {
 
 实现 `Div` 接口可以重载 `/` 运算符：
 
-```ham3
+```ctm
 Div = interface (A: Type) => {
   div: (A, A) -> A
 }
@@ -152,7 +152,7 @@ Div = interface (A: Type) => {
 
 `Num` 是数值类型的约束包：
 
-```ham3
+```ctm
 Num = interface (A: Type | Add(A) & Mul(A)) => {
   fromInt: Int -> A
 }
@@ -164,7 +164,7 @@ Num = interface (A: Type | Add(A) & Mul(A)) => {
 
 整数字面量是泛型的，可以根据上下文推导出具体的数值类型，默认是 `Int`。例如：
 
-```ham3
+```ctm
 x: Int = 1   // 推导为 Int。这里使用了 Num(Int) 中的 fromInt()。
 y: Float = 1 // 推导为 Float。这里使用了 Num(Float) 中的 fromInt()。
 z = 2        // 推导为 Int。因为无期望类型，默认为 Int。
@@ -176,7 +176,7 @@ z = 2        // 推导为 Int。因为无期望类型，默认为 Int。
 
 小数字面量只可能是 `Float` 类型。
 
-```ham3
+```ctm
 pi = 3.14 // 推导为 Float
 ```
 
@@ -186,7 +186,7 @@ pi = 3.14 // 推导为 Float
 
 第一件是带检查的类型标注：把值的类型显式写出来，让编译器确认它确实是这个类型。
 
-```ham3
+```ctm
 x: Int = 1
 x as Int   // 正确：x 已经是 Int
 x as Float // 错误：Int 不是 Float
@@ -194,7 +194,7 @@ x as Float // 错误：Int 不是 Float
 
 第二件是 `newtype` 组合的包装和拆开。`newtype` 组合的底层表示和普通组合一样，所以可以用 `as` 在两者之间显式转换：
 
-```ham3
+```ctm
 Comb = newtype { value: Int }
 x: Int = 1
 
@@ -207,7 +207,7 @@ y: Comb = { value = x } as Comb // 正确
 
 如果要转换任意两个类型，用 `Cast` 接口。`Cast(A, B)` 表示可以把 `A` 转成 `B`：
 
-```ham3
+```ctm
 Cast = interface (A: Type, B: Type) => {
   cast: A -> B
 }
@@ -215,7 +215,7 @@ Cast = interface (A: Type, B: Type) => {
 
 标准库实现了 `Int` 到 `Float` 的 `Cast`，所以可以写：
 
-```ham3
+```ctm
 x: Float = cast(1)
 ```
 
@@ -225,7 +225,7 @@ x: Float = cast(1)
 
 泛型类型也可以实现接口：
 
-```ham3
+```ctm
 Eq(Maybe(A)) = impl <A: Type | Eq(A)> {
   eq = (@None, @None) => True
     <| (@Some(x), @Some(y)) => eq(x, y)
@@ -249,7 +249,7 @@ Eq(Maybe(A)) = impl <A: Type | Eq(A)> {
 
 接口在运行时是一组方法的组合；`impl` 是这个组合的值。约束 `<A: Type | Eq(A)>` 会插入一个隐式的接口组合参数，方法调用从接口组合值里取。
 
-```ham3
+```ctm
 contains: <A: Type | Eq(A)>(A, List(A)) -> Bool
 contains <- <A: Type | Eq(A)>(
   (x, @Nil) => False
@@ -260,7 +260,7 @@ contains <- <A: Type | Eq(A)>(
 
 概念上，它相当于多了一个接口组合参数：
 
-```ham3
+```ctm
 contains: <A: Type>(d: Eq(A), A, List(A)) -> Bool
 ```
 

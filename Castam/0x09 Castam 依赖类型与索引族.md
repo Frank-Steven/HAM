@@ -1,10 +1,10 @@
-# 0x09 ham3 依赖类型与索引族
+# 0x09 Castam 依赖类型与索引族
 
 ## 依赖类型
 
-ham3 是一个依赖类型的函数式编程语言。前面的泛型只能让类型依赖类型，如 `List(Int)`，`Maybe(Float)` 等。但有些类型还需要依赖值。比如一个定长的数组：
+Castam 是一个依赖类型的函数式编程语言。前面的泛型只能让类型依赖类型，如 `List(Int)`，`Maybe(Float)` 等。但有些类型还需要依赖值。比如一个定长的数组：
 
-```ham3
+```ctm
 Vect(3, Int) // 3 个 Int
 Vect(0, Int) // 空
 ```
@@ -19,7 +19,7 @@ Vect(0, Int) // 空
 
 `Vect` 本身就是一个类型级函数，它接受一个值（长度）和一个类型，返回一个新的类型：
 
-```ham3
+```ctm
 Vect: (Nat, Type) -> Type
 Vect <- (@Z, A) => choice { Nil }
      <| (@S(k), A) => choice { Cons(A, Vect(k, A)) }
@@ -29,7 +29,7 @@ Vect <- (@Z, A) => choice { Nil }
 
 `Vect(2, Int)` 就是长度为 2 的链表：
 
-```ham3
+```ctm
 vec: Vect(2, Int) = Cons(1, Cons(2, Nil))
 vec2: Vect(2, Int) = Cons(4, Nil) // 类型错误，长度不匹配
 ```
@@ -38,7 +38,7 @@ vec2: Vect(2, Int) = Cons(4, Nil) // 类型错误，长度不匹配
 
 小于 `n` 的自然数 `Fin` 也可以用依赖类型表示：
 
-```ham3
+```ctm
 Fin: Nat -> Type
 Fin <- (@Z) => Void
     <| (@S(k)) => choice { FZ, FS(Fin(k)) }
@@ -46,7 +46,7 @@ Fin <- (@Z) => Void
 
 `Fin(Z)` 就是 `Void`，没有构造子，也没有值。`Fin(S(k))` 有两个构造子：`FZ` 和 `FS(Fin(k))`，所以 `Fin(S(k))` 能够递归地表示小于 `S(k)` 的自然数：
 
-```ham3
+```ctm
 zero: Fin(3) = 0
 one: Fin(3)  = 1
 two: Fin(3)  = 2
@@ -60,7 +60,7 @@ two: Fin(3)  = 2
 
 依赖函数允许返回值类型依赖其参数值：
 
-```ham3
+```ctm
 replicate: <A: Type>(n: Nat, A) -> Vect(n, A)
 replicate <- <A: Type>(
   (@Z, x) => Nil
@@ -72,7 +72,7 @@ replicate <- <A: Type>(
 
 `head` 也可以把“非空”写进类型：
 
-```ham3
+```ctm
 head: <A: Type>(n: erase Nat, Vect(S(n), A)) -> A
 head = <A: Type>(_, @Cons(x, _)) => x
 ```
@@ -85,7 +85,7 @@ head = <A: Type>(_, @Cons(x, _)) => x
 
 依赖类型还能安全地索引。如 `Fin(3)` 表示小于 3 的自然数，有三个可能的值：`0`、`1`、`2`（展开成 `FZ`、`FS(FZ)`、`FS(FS(FZ))`）。我们可以用它来约束数组下标不越界：
 
-```ham3
+```ctm
 index: <A: Type>(n: Nat, i: Fin(n), lst: Vect(n, A)) -> A
 index <- <A: Type>(
   (@S(k), @FZ, @Cons(car, _)) => car
@@ -97,7 +97,7 @@ index <- <A: Type>(
 
 还可以把向量合并的长度写进类型：
 
-```ham3
+```ctm
 plus: (Nat, Nat) -> Nat
 plus <- (@Z, b) => b
      <| (@S(a), b) => S(plus(a, b))
@@ -117,7 +117,7 @@ append <- <A: Type>(
 
 长度本身也可以单独取出来：
 
-```ham3
+```ctm
 lengthVect: <A: Type, n: erase Nat>(Vect(n, A)) -> Nat
 lengthVect <- <A: Type, n: erase Nat>(
   (@Nil) => Z
@@ -131,7 +131,7 @@ lengthVect <- <A: Type, n: erase Nat>(
 
 `erase` 只用在值参数上。类型级参数不用写 `erase`，它们本来就在类型层，运行时不出现。三个 `n` 的情况不一样：
 
-```ham3
+```ctm
 // Vect 的类型级参数：天生擦除
 Vect: (Nat, Type) -> Type
 
@@ -152,7 +152,7 @@ replicate: <A: Type>(n: Nat, x: A) -> Vect(n, A)
 
 当然，索引不一定是 `Nat`。`Fin(n)` 是 `Nat` 上的安全索引，保证不越界。下面我们以一个以 `PowerSource` 为索引的 `Vehicle` 类型为例，说明索引的应用：
 
-```ham3
+```ctm
 PowerSource = choice { Petrol, Pedal }
 
 Vehicle: PowerSource -> Type
@@ -162,7 +162,7 @@ Vehicle = @Pedal => choice { Bicycle }
 
 `Vehicle(Pedal)` 只有 `Bicycle`，`Vehicle(Petrol)` 有 `Car` 和 `Bus`。`refuel` 只处理 `Vehicle(Petrol)`：
 
-```ham3
+```ctm
 refuel: Vehicle(Petrol) -> Vehicle(Petrol)
 refuel = @Car(_) => Car(100)
       <| @Bus(_) => Bus(200)
@@ -170,7 +170,7 @@ refuel = @Car(_) => Car(100)
 
 `wheels` 则把索引细化到分支里：
 
-```ham3
+```ctm
 wheels: (p: PowerSource, Vehicle(p)) -> Nat
 wheels = (@Pedal, @Bicycle) => 2
       <| (@Petrol, @Car(_)) => 4
@@ -183,7 +183,7 @@ wheels = (@Pedal, @Bicycle) => 2
 
 依赖函数让返回类型依赖参数值，而依赖组合则允许组合后面的键依赖前面的键：
 
-```ham3
+```ctm
 SizedVect = (A: Type) => { n: Nat, vec: Vect(n, A) }
 sized: SizedVect(Int) = { n = 3, vec = Cons(1, Cons(2, Cons(3, Nil))) }
 size: <A: Type>(SizedVect(A)) -> Nat = <A>(v) => v.n
@@ -195,7 +195,7 @@ size: <A: Type>(SizedVect(A)) -> Nat = <A>(v) => v.n
 
 代价是每个 `SizedVect` 多存一个 `Nat`。`Vect` 省空间，`SizedVect` 省时间。
 
-```ham3
+```ctm
 get: <A: Type>(sv: SizedVect(A), i: Fin(sv.n)) -> A
 get = <A>(sv, i) => index(sv.n, i, sv.vec)
 ```
@@ -204,7 +204,7 @@ get = <A>(sv, i) => index(sv.n, i, sv.vec)
 
 要看第一个元素，可以模式匹配 `sv.vec`：
 
-```ham3
+```ctm
 sizedHead: <A: Type>(SizedVect(A)) -> Maybe(A)
 sizedHead = <A>(sv) =>
   sv.vec |> (
