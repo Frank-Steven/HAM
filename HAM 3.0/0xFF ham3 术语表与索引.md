@@ -11,7 +11,7 @@
 | `newtype`               | 给组合或 `choice` 名义身份；构造子前让构造子全局唯一 | 运行时无额外包装                       |
 | `mutual`                | 互递归定义块，返回组合                               | `c = mutual { ... }`                   |
 | `refinement`            | 类型 + 谓词，用依赖组合表达                          | `{ value: A, proof: P(value) }`        |
-| 类型命名空间            | `类型名.名字`                                        | 只挂在独特类型上                       |
+| 类型命名空间            | `类型名.名字`；`@ = 类型名` 可整体打开               | 只挂在独特类型上                       |
 | 依赖组合                | `{ n: Nat, xs: Vect(n, A) }`                         | Sigma / existential                    |
 | 索引族                  | 用值索引的类型，如 `Vect(n, A)`、`Fin(n)`            | 索引运行时擦除                         |
 | 类型层                  | 编译期：类型、索引、证明、类型级计算                 | 不进入运行时                           |
@@ -58,7 +58,7 @@
 | `import` / `importImpl`       | 导入值和实现                                          | `import("src/color")`                                |
 | `if` / `then` / `else`        | 条件表达式                                            | `if b then x else y`                                 |
 | `let` / `in`                  | 局部绑定                                              | `let { x = 1 } in x`                                 |
-| `where`                       | 局部绑定                                              | `x where { ... }`                                    |
+| `where`                       | 局部绑定；`where 类型名` 解构类型命名空间             | `x where { ... }`；`x where PIN`                     |
 | `as`                          | 类型标注 / 转换                                       | `x as Int`                                           |
 | `erase` / `affine` / `linear` | 多重性                                                | `affine World(M)(s)`                                 |
 | `impossible`                  | 不可能分支                                            | `(@Refl) => impossible`                              |
@@ -90,6 +90,22 @@ add: (Int, Int) -> Int = (x, y) => x + y
 Person = { name: String, age: Int }
 p = { name = "ham", age = 3 }
 p.name
+```
+
+### 类型命名空间
+
+```ham3
+PIN = newtype String
+
+PIN {
+  isValid: (PIN) -> Bool
+}
+
+@ = PIN              // 全部拿进来
+@{ isValid } = PIN   // 只拿一个
+isValid("1234" as PIN)
+
+normalize = (s) => trim(toLower(s)) where String
 ```
 
 ### 变体

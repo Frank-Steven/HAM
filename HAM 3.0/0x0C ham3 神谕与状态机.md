@@ -74,7 +74,7 @@ print: String -> affine OSWorld(Running) -> affine OSWorld(Running)
 
 `readLine` 消费令牌，返回读到的行和下一个令牌。`print` 消费令牌，打印字符串，返回下一个令牌。它们不改变状态，所以前后都是 `affine OSWorld(Running)`。
 
-`print`、`readLine` 来自 `os` 模块；例子里省略了 `os.`，完整程序里写 `os.print`、`os.readLine`。
+`start`、`print`、`readLine`、`exit` 来自 `os` 模块；例子里省略了 `os.`，完整程序里写 `os.start`、`os.print`、`os.readLine`、`os.exit`。
 
 `os.print` 在控制台的 `Running` 状态上操作：`print: String -> affine OSWorld(Running) -> affine OSWorld(Running)`。
 
@@ -230,7 +230,7 @@ bad = (d0) =>
 
 ## 纯模型与运行时
 
-`World(M)(s)` 是抽象的，运行时可以实现，纯模型也可以实现。以 Door 为例：
+`World(M)(s)` 是抽象的，由运行时提供。测试时可以用一个具体类型代替它。以 Door 为例：
 
 ```ham3
 PureWorld = (s: DoorState) => { log: List(String), state: s }
@@ -267,7 +267,7 @@ channelSend: <A: Type>(Channel(A), A) -> Unit
 channelRecv: <A: Type>(Channel(A)) -> A
 ```
 
-`Actor(M)` 是 `actor` 句柄，`M` 是消息类型。`spawn(initial, handler)` 创建 `actor`，`handler` 是 `(状态, 消息) -> 新状态`。`actor` 的状态对外不可见，只能通过消息交互。
+`Actor(M)` 是 `actor` 句柄，`M` 是消息类型。`spawn(state0, handler)` 创建 `actor`，`state0` 是初始状态，`handler` 是 `(状态, 消息) -> 新状态`。`actor` 的状态对外不可见，只能通过消息交互。
 
 每个 `actor` 的 `mailbox` 按发送顺序处理。跨 `actor` 没有全局顺序。`actorSend` 异步投递，`actorStop` 请求停止，`actorJoin` 等 `actor` 退出。
 
@@ -310,7 +310,7 @@ spawnIO: <S: Type, M: Type, St: Type, s: St>(
 ) -> { actor: Actor(M), token: affine World(St)(s) }
 ```
 
-`spawnIO(initial, handler, token)` 消费父 `actor` 的令牌，返回父 `actor` 的新令牌和子 `actor` 句柄。运行时给子 `actor` 分配一条独立的 `affine World(St)(s)`。父/子各一条，状态索引必须相同 `s`。
+`spawnIO(state0, handler, token)` 消费父 `actor` 的令牌，返回父 `actor` 的新令牌和子 `actor` 句柄。运行时给子 `actor` 分配一条独立的 `affine World(St)(s)`。父/子各一条，状态索引必须相同 `s`。
 
 状态机不能分叉：`Door` 的 `Closed` / `Open` 只能由一个 `actor` 管；`print`、`readLine` 这种不改变状态类型的 IO 可以并发。
 

@@ -68,7 +68,7 @@ Array.at(3, arr) // 错误：3 不是 Fin(3) 的值
 vec: Vect(3, Int) = Array.toVect(arr)
 ```
 
-`Array.modify` 用 `Fin(n)` 改一个位置，返回新数组，但不改变原数组。`length` 由 `Sized` 接口提供，Array 的实例见标准库。
+`Array.modify` 用 `Fin(n)` 改一个位置，返回新数组，但不改变原数组。`length` 由 `Sized` 接口提供。
 
 ```ham3
 Array.modify(1, 9, arr) // [1, 9, 3]

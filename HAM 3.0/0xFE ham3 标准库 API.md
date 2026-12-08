@@ -532,39 +532,33 @@ TreeZipper: (A: Type) -> Type
 Char: Type
 String: Type
 
-charAt: (Nat, String) -> Maybe(Char)
-toChars: (String) -> List(Char)
-fromChars: (List(Char)) -> String
-substring: (Nat, Nat, String) -> String
-lines: (String) -> List(String)
-words: (String) -> List(String)
-split: (String, String) -> List(String)
-join: (String, List(String)) -> String
-trim: (String) -> String
-startsWith: (String, String) -> Bool
-endsWith: (String, String) -> Bool
-```
-
-`length` 见 `Sized(String)`。`String.toUpper`、`String.toLower`、`String.contains` 用类型命名空间：
-
-```ham3
+String.charAt: (Nat, String) -> Maybe(Char)
+String.toChars: (String) -> List(Char)
+String.fromChars: (List(Char)) -> String
+String.substring: (Nat, Nat, String) -> String
+String.lines: (String) -> List(String)
+String.words: (String) -> List(String)
+String.split: (String, String) -> List(String)
+String.join: (String, List(String)) -> String
+String.trim: (String) -> String
+String.startsWith: (String, String) -> Bool
+String.endsWith: (String, String) -> Bool
 String.toUpper: (String) -> String
 String.toLower: (String) -> String
 String.contains: (String, String) -> Bool
 ```
 
-```ham3
-isDigit: (Char) -> Bool
-isAlpha: (Char) -> Bool
-isSpace: (Char) -> Bool
-```
-
-`Char.toUpper`、`Char.toLower` 用类型命名空间：
+`length` 见 `Sized(String)`。String 的函数都在 `String` 命名空间下。常用操作不必每次都写 `String.`：`@ = String` 把名字全部拿进来，`@{ trim, toLower } = String` 只拿两个。不需要额外的模块。
 
 ```ham3
+Char.isDigit: (Char) -> Bool
+Char.isAlpha: (Char) -> Bool
+Char.isSpace: (Char) -> Bool
 Char.toUpper: (Char) -> Char
 Char.toLower: (Char) -> Char
 ```
+
+Char 的函数也在 `Char` 命名空间下；`@ = Char` 的用法和 `String` 一样。
 
 ## Nat
 
