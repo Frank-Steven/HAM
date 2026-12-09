@@ -85,9 +85,16 @@ charIs = <function>
 strIs = <function>
 catIs = <function>
 emitIs = <function>
+catDecidableRt = <function>
+emitIsRt = <function>
+emitIsBuiltinRt = <function>
+emitIsEnumRt = <function>
+emitIsCombRt = <function>
+emitCatAssert = <function>
+checkArgCats = <function>
 resolveCatName = <function>
 catFields = <function>
-st0 = { out = [], outP = [], counter = 0, numGlobals = 0, globalsA = [], globalsP = [], types = "", hasRuntime = false, hasTypes = false, hasLibc = false, decls = "", hasPrintf = false, hasScanfDecl = false, hasScanf = false, hasScanfInt = false, hasRand = false, funcs = [], fnCounter = 0, cloCounter = 0, envCounter = 0, envs = [[{ id = 0, items = [], parent = -1 }]], compiled = [], lazy = [], curLabel = "entry", icallDepth = 0, icallAncestors = [], preDesc = [] }
+st0 = { out = [], outP = [], counter = 0, numGlobals = 0, globalsA = [], globalsP = [], types = "", hasRuntime = false, hasTypes = false, hasLibc = false, decls = "", hasPrintf = false, hasScanfDecl = false, hasScanf = false, hasScanfInt = false, hasRand = false, funcs = [], fnCounter = 0, cloCounter = 0, envCounter = 0, envs = [[{ id = 0, items = [], parent = -1 }]], compiled = [], lazy = [], curLabel = "entry", icallDepth = 0, icallAncestors = [], preDesc = [], usafe = false }
 joinFlat = <function>
 pushLine = <function>
 pushGlobal = <function>

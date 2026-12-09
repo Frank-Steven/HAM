@@ -1,0 +1,15 @@
+// 标注检查与 unsafe（0x00 §0x02/§0x06）：
+// - boxed 实参的可判定范畴 → 运行时断言（通过则正常调用）
+// - 编译期可证属于 → 直接通过
+// - unsafe 声明内的调用跳过不可判定检查（放行）
+{ os } = import("os")
+rt = os.readFile("runtime.ham").value
+src = rt + "{ os } = import(\"os\")\n" +
+  "x = [42][0]\n" +
+  "f = (v: Int) -> Int => v + 1\n" +
+  "g = (v: Int) -> Int => v * 2\n" +
+  "h = (n: Int) => n * 10\n" +
+  "unsafe uy = f(x)\n" +
+  "main = os.output(\"a=\" + str(f(x)) + \" g=\" + str(g(x)) +" +
+  " \" h=\" + str(h(3)) + \" u=\" + str(uy) + \"\\n\")\n"
+main = os.writeFile("/tmp/ham_boot_cat_ann.ll", compile(src, "main"))

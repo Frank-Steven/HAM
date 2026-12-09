@@ -1,0 +1,9 @@
+// 类型错误模型（0x00 §0x02）：编译期可证不属于 → 类型错误注释；
+// 实参数量不匹配 → 类型错误注释。golden 锁定 IR 中的 ERROR 注释
+{ os } = import("os")
+rt = os.readFile("runtime.ham").value
+src = rt + "f = (x: Int) => x\n" +
+  "bad1 = f(\"s\")\n" +
+  "bad2 = f(1, 2)\n" +
+  "main = { x = bad1, y = bad2 }\n"
+main = os.output(compile(src, "main"))
