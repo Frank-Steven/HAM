@@ -1635,7 +1635,7 @@ callNative = (st, f, args) =>
     let { wh = uI64(off.st, args[2], "lseek") } in
     let { f32 = stEmitVal(needLibc(wh.st), "trunc i64 " + fd.text + " to i32") } in
     let { w32 = stEmitVal(f32.st, "trunc i64 " + wh.text + " to i32") } in
-    let { r = stEmitVal(w32.st, "call i64 @lseek(i32 " + f32.name + ", i64 " + off.text +
+    let { r = stEmitVal(w32.st, "call i64 @lseek(i32 " + f32.name· + ", i64 " + off.text +
                         ", i32 " + w32.name + ")") } in
     { st = r.st, v = opndV(r.name, "i64") }
   else { st = stEmit(st, "; ERROR: 未知神谕 " + f.name), v = emptyV }
