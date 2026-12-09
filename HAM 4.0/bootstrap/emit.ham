@@ -6,7 +6,8 @@
 // 与 seed 的差异（v0，全部对 LLVM 语义透明）：
 // - 不做常量折叠（emit "add i64 3, 4" 交给 LLVM 优化）
 // - 字符串转义只处理 " \ \n \t（假定 ASCII 可打印输入）
-// - 范畴值（is/as/范畴字面量求值）、条件范畴暂不支持（产出注释行）
+// - 范畴：编译期三值判定（is/isnt/typeof、combcat/enumcat、内建范畴名）已支持；
+//   boxed 符号值判定（unknown → 运行时 tag 检查）、条件范畴、as 暂不支持（产出注释行）
 // - HAM 无异常，不支持的构造输出 "; ERROR ..." 注释并产生 {} 值
 // - boxed 运行时（0x04）：字符串/数组/组合/thunk 走 HamValue 表示层，
 //   调用点经 rtLookup 翻转 runtime.ham 的 HAM 实现（无 C 垫片）；
@@ -36,6 +37,131 @@ hstrV = ptr => { tag = "hstr", ptr = ptr }
 harrV = (ptr, len, elem) => { tag = "harr", ptr = ptr, len = len, elem = elem }
 hvalV = text => { tag = "hval", text = text }
 hcombV = (ptr, keys, tys) => { tag = "hcomb", ptr = ptr, keys = keys, tys = tys }
+catV = c => { tag = "cat", cat = c }
+
+// ---- 范畴（0x00 §0x01；编译期值 tag="cat"）----
+// cat 结构（组合）：
+//   { form = "builtin", name }   Int/Float/Char/Bool/Num/String/Array/Nothing/Anything
+//   { form = "enum", items }     枚举范畴（编译期值数组）
+//   { form = "comb", fields }    组合范畴 [{key, cat}]
+//   { form = "union"/"inter"/"diff", lhs, rhs }   | & - 的组合范畴（保留运算结果）
+//   { form = "comp", base }      ~ 补范畴
+//   { form = "func", params, ret }  函数范畴（参数/返回值标注名数组；判定暂不可判定）
+builtinCat = name => { form = "builtin", name = name }
+
+// 内建范畴注册表（0x00 可判定性白名单的内建部分）；非内建名由 env/lazy 中的范畴声明承担。
+// Array 不在此注册：根环境的 Array 内建模块（Array.at/length/...）按 env 优先解析；
+// 数组范畴经 typeof（catOf(harr) → builtin Array）使用，不占用标识符
+catFromName = name =>
+  if (member(name, ["Int", "Float", "Char", "Bool", "Num", "String", "Nothing", "Anything"]))
+    catV(builtinCat(name))
+  else emptyV
+
+// 三值判定（0x00 §0x01）：可证属于 yes / 可证不属于 no / 不可判定 unknown
+triAnd = (a, b) => if (a == "no") "no" else if (b == "no") "no" else if ((a == "yes") && (b == "yes")) "yes" else "unknown"
+triOr = (a, b) => if (a == "yes") "yes" else if (b == "yes") "yes" else if ((a == "no") && (b == "no")) "no" else "unknown"
+inv3 = a => if (a == "yes") "no" else if (a == "no") "yes" else "unknown"
+diffIs = (a, b) => if (a == "no") "no" else if ((a == "yes") && (b == "no")) "yes" else if ((a == "yes") && (b == "yes")) "no" else "unknown"
+
+// 编译期值相等（枚举范畴成员判定用）：opnd 类型与文本、charc、strc、empty
+valuesEq = (a, b) =>
+  if (a.tag == "opnd") (b.tag == "opnd") && (a.ty == b.ty) && (a.text == b.text)
+  else if (a.tag == "charc") (b.tag == "charc") && (a.c == b.c)
+  else if (a.tag == "strc") (b.tag == "strc") && (a.v == b.v)
+  else if (a.tag == "empty") b.tag == "empty"
+  else false
+
+// typeof：编译期已知类型 → 范畴（0x00：typeof 保留，返回值为范畴）
+catOf <- v =>
+  if (v.tag == "opnd")
+    (if (v.ty == "i64") builtinCat("Int")
+     else if (v.ty == "double") builtinCat("Float")
+     else if (v.ty == "i1") builtinCat("Bool")
+     else if (v.ty == "i8") builtinCat("Char")
+     else builtinCat("Anything"))
+  else if (v.tag == "charc") builtinCat("Char")
+  else if (member(v.tag, ["strc", "hstr"])) builtinCat("String")
+  else if (v.tag == "empty") builtinCat("Nothing")
+  else if (v.tag == "harr") builtinCat("Array")
+  else if (v.tag == "comb")
+    { form = "comb", fields = Array.map(v.items, it => { key = it.key, cat = catOf(it.value) }) }
+  else if (v.tag == "clos")
+    { form = "func", params = Array.map(v.params, p => p.cat), ret = v.ret }
+  else builtinCat("Anything")
+
+// 标量范畴判定：opnd 类型编译期必已知；编译期其他 tag 可证不属于；boxed 值不可判定
+scalarIs = (v, ty) =>
+  if (v.tag == "opnd") (if (v.ty == ty) "yes" else "no")
+  else if (member(v.tag, ["charc", "strc", "hstr", "empty", "comb", "harr", "clos", "cat", "native"])) "no"
+  else "unknown"
+
+charIs = v =>
+  if (v.tag == "charc") "yes"
+  else if (v.tag == "opnd") (if (v.ty == "i8") "yes" else "no")
+  else if (member(v.tag, ["strc", "hstr", "empty", "comb", "harr", "clos", "cat", "native"])) "no"
+  else "unknown"
+
+strIs = v =>
+  if (member(v.tag, ["strc", "hstr"])) "yes"
+  else if (v.tag == "opnd") (if (v.ty == "ptr") "unknown" else "no")
+  else if (member(v.tag, ["charc", "empty", "comb", "harr", "clos", "cat", "native"])) "no"
+  else "unknown"
+
+// 成员判定：值 v 是否属于范畴 c（三值）。递归结构遵循范畴的组合形式
+catIs <- (v, c) =>
+  if (c.form == "builtin")
+    (if (c.name == "Anything") (if (v.tag == "empty") "no" else "yes")
+     else if (c.name == "Nothing") (if (v.tag == "empty") "yes" else "no")
+     else if (c.name == "Int") scalarIs(v, "i64")
+     else if (c.name == "Float") scalarIs(v, "double")
+     else if (c.name == "Bool") scalarIs(v, "i1")
+     else if (c.name == "Char") charIs(v)
+     else if (c.name == "String") strIs(v)
+     else if (c.name == "Num")
+       (if (scalarIs(v, "i64") == "yes") "yes" else scalarIs(v, "double"))
+     else if (c.name == "Array") (if (v.tag == "harr") "yes" else if (member(v.tag, ["hval", "hcomb"])) "unknown" else "no")
+     else "unknown")
+  else if (c.form == "enum")
+    (if (member(v.tag, ["hval", "hcomb"])) "unknown"
+     else if (Array.fold(c.items, false, (f, it) => f || valuesEq(v, it))) "yes" else "no")
+  else if (c.form == "comb")
+    (if (v.tag == "comb")
+       Array.fold(c.fields, "yes", (acc, f) =>
+         if (acc == "no") "no"
+         else
+           let { it = combFind(v.items, f.key, Array.length(v.items) - 1) } in
+           if (it == {}) "no"
+           else triAnd(acc, catIs(it, f.cat)))
+     else if (member(v.tag, ["hcomb", "hval"])) "unknown"
+     else "no")
+  else if (c.form == "union") triOr(catIs(v, c.lhs), catIs(v, c.rhs))
+  else if (c.form == "inter") triAnd(catIs(v, c.lhs), catIs(v, c.rhs))
+  else if (c.form == "diff") diffIs(catIs(v, c.lhs), catIs(v, c.rhs))
+  else if (c.form == "comp") inv3(catIs(v, c.base))
+  else "unknown"
+
+// is / isnt：右侧必须为范畴；不可判定在安全区域拒绝（0x00 §0x01 三值判定）
+emitIs = (st, v, cv, neg) =>
+  if (cv.tag != "cat") { st = stEmit(st, "; ERROR: is 的右侧须为范畴"), v = emptyV }
+  else
+    let { r = catIs(v, cv.cat) } in
+    if (r == "unknown")
+      { st = stEmit(st, "; ERROR: 不可判定的范畴判定（安全区域拒绝；用 unsafe 放行）"), v = emptyV }
+    else { st = st, v = opndV(if ((r == "yes") == neg) "0" else "1", "i1") }
+
+// 标注中的范畴名：完整走 ident 求值（内建注册表 → env → lazy 声明），再验证确为范畴
+resolveCatName = (st, envId, name) =>
+  let { r = evalE(st, envId, { kind = "ident", name = name }) } in
+  if (r.v.tag == "cat") r
+  else { st = stEmit(r.st, "; ERROR: 标注中的名称不是范畴 " + name),
+         v = catV(builtinCat("Anything")) }
+
+// 组合范畴字段逐个解析（标注名 → 范畴）
+catFields <- (st, envId, fields, i, acc) =>
+  if (i >= Array.length(fields)) { st = st, vals = acc }
+  else
+    let { r = resolveCatName(st, envId, fields[i].cat) } in
+    catFields(r.st, envId, fields, i + 1, acc + [{ key = fields[i].key, cat = r.v.cat }])
 
 // ---- 编译器状态 ----
 // curLabel = 当前基本块标签
@@ -1365,6 +1491,9 @@ callNative = (st, f, args) =>
          let { r = stEmitVal(f.st, "call %HamValue @ham_code(%HamValue " + a.text + ")") } in
          { st = r.st, v = hvalV(r.name) }
      else { st = stEmit(st, "; ERROR: code 的参数须为字符"), v = emptyV })
+  else if (f.name == "typeof")
+    let { a = args[0] } in
+    { st = st, v = catV(catOf(a)) }
   else if (f.name == "arrAt")
     (if (args[0].tag == "harr") emitArrayAt(st, args[0], args[1])
      else if (member(args[0].tag, ["strc", "hstr"])) emitStrAt(st, args[0], args[1])
@@ -1635,7 +1764,7 @@ callNative = (st, f, args) =>
     let { wh = uI64(off.st, args[2], "lseek") } in
     let { f32 = stEmitVal(needLibc(wh.st), "trunc i64 " + fd.text + " to i32") } in
     let { w32 = stEmitVal(f32.st, "trunc i64 " + wh.text + " to i32") } in
-    let { r = stEmitVal(w32.st, "call i64 @lseek(i32 " + f32.name· + ", i64 " + off.text +
+    let { r = stEmitVal(w32.st, "call i64 @lseek(i32 " + f32.name + ", i64 " + off.text +
                         ", i32 " + w32.name + ")") } in
     { st = r.st, v = opndV(r.name, "i64") }
   else { st = stEmit(st, "; ERROR: 未知神谕 " + f.name), v = emptyV }
@@ -2244,8 +2373,10 @@ evalBinary = (st, envId, node) =>
   else if (member(op, ["+", "-", "*", "/", "%"]))
     let { l = evalE(st, envId, node.lhs) } in
     let { r = evalE(l.st, envId, node.rhs) } in
-    // "+" 的多义路由：字符串/字符（含运行时 i8 字符）拼接 > 数组拼接 > 数值运算
-    (if ((op == "+") && isStrLit(l.v) && isStrLit(r.v))
+    // "-" 的范畴差优先于数值运算路由
+    (if ((op == "-") && (l.v.tag == "cat") && (r.v.tag == "cat"))
+       { st = r.st, v = catV({ form = "diff", lhs = l.v.cat, rhs = r.v.cat }) }
+     else if ((op == "+") && isStrLit(l.v) && isStrLit(r.v))
        { st = r.st, v = strcV(litText(l.v) + litText(r.v)) }
      else if ((op == "+") && (isStrLikeV(l.v) || isStrLikeV(r.v)))
        emitStrConcat(r.st, l.v, r.v)
@@ -2264,6 +2395,18 @@ evalBinary = (st, envId, node) =>
     let { l = evalE(st, envId, node.lhs) } in
     let { r = evalE(l.st, envId, node.rhs) } in
     emitEq(r.st, op, l.v, r.v)
+  else if (member(op, ["is", "isnt"]))
+    let { l = evalE(st, envId, node.lhs) } in
+    let { r = evalE(l.st, envId, node.rhs) } in
+    emitIs(r.st, l.v, r.v, op == "isnt")
+  else if (member(op, ["|", "&"]))
+    let { l = evalE(st, envId, node.lhs) } in
+    let { r = evalE(l.st, envId, node.rhs) } in
+    (if ((l.v.tag == "cat") && (r.v.tag == "cat"))
+       { st = r.st, v = catV({ form = if (op == "|") "union" else "inter",
+                                lhs = l.v.cat, rhs = r.v.cat }) }
+     else { st = stEmit(r.st, "; ERROR: " + op + " 的操作数须为范畴（v0 集合运算仅范畴）"),
+            v = emptyV })
   else if (op == "<|")
     let { l = evalE(st, envId, node.lhs) } in
     let { r = evalE(l.st, envId, node.rhs) } in
@@ -2357,7 +2500,10 @@ evalE = (st, envId, node) =>
   else if (node.kind == "bool") { st = st, v = opndV(if (node.text == "true") "1" else "0", "i1") }
   else if (node.kind == "ident")
     let { v = envLookup(st, envId, node.name) } in
-    if (v == {}) lookupLazy(st, node.name)
+    if (v == {})
+      let { c = catFromName(node.name) } in
+      if (c.tag == "cat") { st = st, v = c }
+      else lookupLazy(st, node.name)
     else { st = st, v = v }
   else if (node.kind == "empty") { st = st, v = emptyV }
   else if (node.kind == "comb") evalCombLit(st, envId, node.binds)
@@ -2365,6 +2511,9 @@ evalE = (st, envId, node) =>
     let { o = evalE(st, envId, node.operand) } in
     (if (node.op == "!") evalNot(o.st, o.v)
      else if (node.op == "-") evalNeg(o.st, o.v)
+     else if (node.op == "~")
+       if (o.v.tag == "cat") { st = o.st, v = catV({ form = "comp", base = o.v.cat }) }
+       else { st = stEmit(o.st, "; ERROR: ~ 的操作数须为范畴"), v = emptyV }
      else { st = stEmit(o.st, "; ERROR: 不支持的一元运算符 " + node.op), v = emptyV })
   else if (node.kind == "binary") evalBinary(st, envId, node)
   else if (node.kind == "if") evalIf(st, envId, node)
@@ -2397,6 +2546,12 @@ evalE = (st, envId, node) =>
      // eval 全函数语义：非数组/字符串/{}/组合下标得 {}
      else { st = x.st, v = emptyV })
   else if (node.kind == "array") evalArrayLit(st, envId, node.items)
+  else if (node.kind == "combcat")
+    let { fs = catFields(st, envId, node.fields, 0, []) } in
+    { st = fs.st, v = catV({ form = "comb", fields = fs.vals }) }
+  else if (node.kind == "enumcat")
+    let { e = evalArgs(st, envId, node.items, 0, []) } in
+    { st = e.st, v = catV({ form = "enum", items = e.vals }) }
   else if (node.kind == "let")
     let { c = evalE(st, envId, node.comb) } in
     let { e = envNew(c.st, envId) } in
@@ -2477,11 +2632,12 @@ evalProject = (st, obj, key) =>
 
 runCompile = (st, prog, ent) =>
   let { st1 = st <| { lazy = prog.decls } } in
-  // 根环境内建：import（神谕入口）、str/code 纯内建、Array 组合；范畴名在 v0 不参与求值
+  // 根环境内建：import（神谕入口）、str/code/typeof 纯内建、Array 组合
   let { st2 = envDefine(st1, 0, "import", nativeV("import", {})) } in
   let { stA = envDefine(st2, 0, "str", nativeV("str", {})) } in
   let { stB = envDefine(stA, 0, "code", nativeV("code", {})) } in
-  let { stC = envDefine(stB, 0, "Array", combV([
+  let { stT = envDefine(stB, 0, "typeof", nativeV("typeof", {})) } in
+  let { stC = envDefine(stT, 0, "Array", combV([
         { key = "at", value = nativeV("arrAt", {}) },
         { key = "length", value = nativeV("arrLen", {}) },
         { key = "concat", value = nativeV("arrConcat", {}) },

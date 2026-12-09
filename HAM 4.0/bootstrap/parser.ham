@@ -258,7 +258,10 @@ parsePrimaryRaw = (toks, i) =>
 
 parseDecl = (toks, i) =>
   let { t = peekTok(toks, i) } in
-  if ((t.kind == "ident") && (t.text == "unsafe")) parseDecl(toks, i + 1)
+  if ((t.kind == "ident") && (t.text == "unsafe"))
+    let { d = parseDecl(toks, i + 1) } in
+    // unsafe 是 seed 词法保留字，不能作组合键名，AST 字段记为 usafe
+    { i = d.i, node = d.node <| { usafe = true } }
   else if (t.text == "{")
     let { s = scanKeys(toks, i + 1, []) } in
     let { e = parseBinary(toks, s.i + 1, 0) } in
@@ -302,8 +305,9 @@ showFields = arr => Array.fold(arr, "", (acc, f) =>
   if (acc == "") showField(f) else acc + ", " + showField(f))
 
 showDecl = d =>
-  if (Array.length(d.pattern) > 0) "{" + joinNames(d.pattern) + "} = " + showAst(d.value)
-  else d.name + (if (d.rec) " <- " else " = ") + showAst(d.value)
+  (if (d.usafe == true) "unsafe " else "") +
+  (if (Array.length(d.pattern) > 0) "{" + joinNames(d.pattern) + "} = " + showAst(d.value)
+   else d.name + (if (d.rec) " <- " else " = ") + showAst(d.value))
 
 showDecls = arr => Array.fold(arr, "", (acc, d) =>
   if (acc == "") showDecl(d) else acc + "\n" + showDecl(d))
