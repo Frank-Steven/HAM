@@ -1,16 +1,11 @@
-import("../compiler.ham")
+import ("../compiler.ham")
 // <| 函数链多命中分派（0x00 §0x04）：
 // 数量严格筛选 → 范畴匹配；多命中全调用，结果按 <| 覆写合并（标量右侧优先、组合按键合并）
-{ os } = import("os")
-src = "{ os } = import(\"os\")\n" +
-  "f <- (x: Int) => x + 1 <| (x: Num) => x + 10\n" +
-  "a = f(1)\n" +
-  "b = f(1.5)\n" +
-  "g <- (x: Int) => { v = x } <| (y: Int) => { w = y * 2 }\n" +
-  "c = g(3)\n" +
-  "h <- (x: Int) => x <| (x: Int, y: Int) => y\n" +
-  "d = h(5)\n" +
-  "e = h(1, 2)\n" +
+{ os } = import ("os")
+src =
+  "{ os } = import(\"os\")\n" + "f <- (x: Int) => x + 1 <| (x: Num) => x + 10\n" + "a = f(1)\n" +
+  "b = f(1.5)\n" + "g <- (x: Int) => { v = x } <| (y: Int) => { w = y * 2 }\n" + "c = g(3)\n" +
+  "h <- (x: Int) => x <| (x: Int, y: Int) => y\n" + "d = h(5)\n" + "e = h(1, 2)\n" +
   "main = os.output(str(a) + \" \" + str(b) + \" \" + str(c.v) + str(c.w) + \" \" +" +
   " str(d) + \" \" + str(e) + \"\\n\")\n"
 main = os.writeFile("/tmp/ham_boot_fchain.ll", compile(src, "main"))

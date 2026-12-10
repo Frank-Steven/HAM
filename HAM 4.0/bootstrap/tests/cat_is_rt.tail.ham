@@ -1,14 +1,11 @@
-import("../compiler.ham")
+import ("../compiler.ham")
 // 范畴运行时判定（0x00 §0x01）：boxed 符号值的 is/isnt 落地为 HamValue tag/成员检查。
 // 覆盖：内建（String/Int/Num/Nothing/Anything）、枚举、组合（dyn 投影缺键为假）、
 // | & - ~ 运行时递归、isnt 取反、str 对运行时 Bool 的 select 输出
-{ os } = import("os")
-src = "{ os } = import(\"os\")\n" +
-  "n = os.input\n" +
-  "x = [40 + 2][0]\n" +
-  "p = [{ x = 40 }][0]\n" +
-  "main = os.output(" +
-  "\"ni=\" + (if (n.value is String) \"y\" else \"n\") +" +
+{ os } = import ("os")
+src =
+  "{ os } = import(\"os\")\n" + "n = os.input\n" + "x = [40 + 2][0]\n" + "p = [{ x = 40 }][0]\n" +
+  "main = os.output(" + "\"ni=\" + (if (n.value is String) \"y\" else \"n\") +" +
   "\" xi=\" + (if (x is Int) \"y\" else \"n\") +" +
   "\" xn=\" + (if (x is Num) \"y\" else \"n\") +" +
   "\" xs=\" + (if (x is String) \"y\" else \"n\") +" +
@@ -21,7 +18,6 @@ src = "{ os } = import(\"os\")\n" +
   "\" xc=\" + (if (x is ~String) \"y\" else \"n\") +" +
   "\" isn=\" + (if (x isnt Int) \"y\" else \"n\") +" +
   "\" cb=\" + (if (p is { x: Int }) \"y\" else \"n\") +" +
-  "\" cb2=\" + (if (p is { y: Int }) \"y\" else \"n\") +" +
-  "\" sb=\" + str(x is Int) +" +
+  "\" cb2=\" + (if (p is { y: Int }) \"y\" else \"n\") +" + "\" sb=\" + str(x is Int) +" +
   "\" sb2=\" + str(x is String) + \"\\n\")\n"
 main = os.writeFile("/tmp/ham_boot_cat_is_rt.ll", compile(src, "main"))

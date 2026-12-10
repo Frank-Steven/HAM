@@ -1,9 +1,8 @@
-import("../compiler.ham")
+import ("../compiler.ham")
 // 函数链分派错误模型（0x00 §0x04）：零命中 → 类型错误（范畴零命中与数量零命中）
 // golden 锁定 IR 中的 ERROR 注释
-{ os } = import("os")
-src = "f <- (x: Int) => x <| (x: Num) => x\n" +
-  "bad1 = f(\"s\")\n" +
-  "bad2 = f(1, 2)\n" +
+{ os } = import ("os")
+src =
+  "f <- (x: Int) => x <| (x: Num) => x\n" + "bad1 = f(\"s\")\n" + "bad2 = f(1, 2)\n" +
   "main = { x = bad1, y = bad2 }\n"
 main = os.output(compile(src, "main"))

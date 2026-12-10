@@ -1,8 +1,10 @@
 // ---- 装箱 / 拆箱（%HamValue = { i32 tag, i64 payload }）----
 
 boxLit = (st, tag, payload) =>
-  let { a = stEmitVal(st, "insertvalue %HamValue undef, i32 " + str(tag) + ", 0") } in
-  let { b = stEmitVal(a.st, "insertvalue %HamValue " + a.name + ", i64 " + payload + ", 1") } in
+  let {
+    a = stEmitVal(st, "insertvalue %HamValue undef, i32 " + str(tag) + ", 0"),
+    b = stEmitVal(a.st, "insertvalue %HamValue " + a.name + ", i64 " + payload + ", 1")
+  } in
   { st = b.st, text = b.name }
 
 boxPtr = (st, p, tag) =>
@@ -10,23 +12,24 @@ boxPtr = (st, p, tag) =>
 
 box = (st, v) =>
   if (v.tag == "opnd")
-    (if (v.ty == "double")
-       let { c = stEmitVal(st, "bitcast double " + v.text + " to i64") } in boxLit(c.st, 2, c.name)
-     else if (v.ty == "i1")
-       let { z = stEmitVal(st, "zext i1 " + v.text + " to i64") } in boxLit(z.st, 4, z.name)
-     else if (v.ty == "i8")
-       let { z = stEmitVal(st, "zext i8 " + v.text + " to i64") } in boxLit(z.st, 3, z.name)
-     else boxLit(st, 1, v.text))
+    (
+      if (v.ty == "double")
+        let { c = stEmitVal(st, "bitcast double " + v.text + " to i64") } in boxLit(c.st, 2, c.name)
+      else if (v.ty == "i1")
+        let { z = stEmitVal(st, "zext i1 " + v.text + " to i64") } in boxLit(z.st, 4, z.name)
+      else if (v.ty == "i8")
+        let { z = stEmitVal(st, "zext i8 " + v.text + " to i64") } in boxLit(z.st, 3, z.name)
+      else boxLit(st, 1, v.text)
+    )
   else if (v.tag == "charc") boxLit(st, 3, str(code(v.c)))
-  else if (v.tag == "strc")
-    let { h = strToHPtr(st, v) } in boxPtr(h.st, h.text, 5)
+  else if (v.tag == "strc") let { h = strToHPtr(st, v) } in boxPtr(h.st, h.text, 5)
   else if (v.tag == "hstr") boxPtr(st, v.ptr, 5)
   else if (v.tag == "harr") boxPtr(st, v.ptr, 6)
   else if (v.tag == "hcomb") boxPtr(st, v.ptr, 7)
-  else if (v.tag == "comb")
-    let { m = materializeComb(st, v) } in boxPtr(m.st, m.v.ptr, 7)
+  else if (v.tag == "comb") let { m = materializeComb(st, v) } in boxPtr(m.st, m.v.ptr, 7)
   else if (v.tag == "hval") { st = st, text = v.text }
-  else if (v.tag == "native") boxLit(st, 0, "0") // 神谕不跨物化边界，置空
+  else if (v.tag == "native")
+    boxLit(st, 0, "0") // 神谕不跨物化边界，置空
   else if (v.tag == "empty") boxLit(st, 0, "0")
   else { st = stEmit(st, "; ERROR: 无法装箱（" + v.tag + "）"), text = "undef" }
 
@@ -35,13 +38,17 @@ unboxFromHv = (st, hv, ty) =>
   let { p = stEmitVal(st, "extractvalue %HamValue " + hv + ", 1") } in
   if (ty == "i64") { st = p.st, v = opndV(p.name, "i64") }
   else if (ty == "double")
-    let { d = stEmitVal(p.st, "bitcast i64 " + p.name + " to double") } in { st = d.st, v = opndV(d.name, "double") }
+    let { d = stEmitVal(p.st, "bitcast i64 " + p.name + " to double") } in
+    { st = d.st, v = opndV(d.name, "double") }
   else if (ty == "i8")
-    let { t = stEmitVal(p.st, "trunc i64 " + p.name + " to i8") } in { st = t.st, v = opndV(t.name, "i8") }
+    let { t = stEmitVal(p.st, "trunc i64 " + p.name + " to i8") } in
+    { st = t.st, v = opndV(t.name, "i8") }
   else if (ty == "i1")
-    let { t = stEmitVal(p.st, "trunc i64 " + p.name + " to i1") } in { st = t.st, v = opndV(t.name, "i1") }
+    let { t = stEmitVal(p.st, "trunc i64 " + p.name + " to i1") } in
+    { st = t.st, v = opndV(t.name, "i1") }
   else if (ty == "hstr")
-    let { s = stEmitVal(p.st, "inttoptr i64 " + p.name + " to ptr") } in { st = s.st, v = hstrV(s.name) }
+    let { s = stEmitVal(p.st, "inttoptr i64 " + p.name + " to ptr") } in
+    { st = s.st, v = hstrV(s.name) }
   else { st = stEmit(p.st, "; ERROR: 无法拆箱为 " + ty), v = emptyV }
 
 // ---- 类型描述符 ----
@@ -56,29 +63,28 @@ isScalarDesc = d => member(d, ["i64", "double", "i8", "i1", "hstr"])
 // 再验 .t 确为描述符（普通组合/{} 的 .t 为 {}，member 判空为假）
 isDescComb = d =>
   if (isScalarDesc(d)) false
-  else if (Array.length(d) == {}) member(d.t, ["harr", "hcomb"])
-  else false
+  else if (Array.length(d) == {}) member(d.t, ["harr", "hcomb"]) else false
 
 // 非数组输入（{} 传播）直接判假/截断，防止无限递归
 strArrEq <- (a, b, i) =>
   if (Array.length(a) == {}) false
   else if (Array.length(a) != Array.length(b)) false
   else if (i >= Array.length(a)) true
-  else if (a[i] == b[i]) strArrEq(a, b, i + 1)
-  else false
+  else if (a[i] == b[i]) strArrEq(a, b, i + 1) else false
 
 descArrEq <- (a, b, i) =>
   if (Array.length(a) == {}) false
   else if (Array.length(a) != Array.length(b)) false
   else if (i >= Array.length(a)) true
-  else if (descEq(a[i], b[i])) descArrEq(a, b, i + 1)
-  else false
+  else if (descEq(a[i], b[i])) descArrEq(a, b, i + 1) else false
 
 descEq <- (a, b) =>
   if (isDescComb(a) && isDescComb(b))
     (a.t == b.t) &&
-    (if (a.t == "harr") descEq(a.elem, b.elem)
-     else strArrEq(a.keys, b.keys, 0) && descArrEq(a.tys, b.tys, 0))
+    (
+      if (a.t == "harr") descEq(a.elem, b.elem)
+      else strArrEq(a.keys, b.keys, 0) && descArrEq(a.tys, b.tys, 0)
+    )
   else a == b
 
 descTysText <- (tys, i, acc) =>
@@ -92,8 +98,10 @@ descTextD <- (d, fuel) =>
   if (fuel <= 0) "·"
   else if (d == "") "?"
   else if (isDescComb(d))
-    (if (d.t == "harr") "A(" + descTextD(d.elem, fuel - 1) + ")"
-     else "C(" + descTysTextD(d.tys, 0, "", fuel - 1) + ")")
+    (
+      if (d.t == "harr") "A(" + descTextD(d.elem, fuel - 1) + ")"
+      else "C(" + descTysTextD(d.tys, 0, "", fuel - 1) + ")"
+    )
   else d
 
 descTysTextD <- (tys, i, acc, fuel) =>
@@ -112,9 +120,12 @@ descTysText <- (tys, i, acc) =>
 unboxDesc = (st, hv, d) =>
   if (d == "") { st = st, v = hvalV(hv) }
   else if (isDescComb(d))
-    let { p = stEmitVal(st, "extractvalue %HamValue " + hv + ", 1") } in
-    let { s = stEmitVal(p.st, "inttoptr i64 " + p.name + " to ptr") } in
-    (if (d.t == "harr") { st = s.st, v = harrV(s.name, "", d.elem) }
-     else { st = s.st, v = hcombV(s.name, d.keys, d.tys) })
+    let {
+      p = stEmitVal(st, "extractvalue %HamValue " + hv + ", 1"),
+      s = stEmitVal(p.st, "inttoptr i64 " + p.name + " to ptr")
+    } in
+    (
+      if (d.t == "harr") { st = s.st, v = harrV(s.name, "", d.elem) }
+      else { st = s.st, v = hcombV(s.name, d.keys, d.tys) }
+    )
   else unboxFromHv(st, hv, d)
-

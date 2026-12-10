@@ -1,10 +1,9 @@
 // 顶层 import 声明（0x02 §模块）：被编译程序以 import 引入文件模块，
 // compile 展开（include 语义 + 记忆化），runtime.ham 自动并入；
 // 字符串源码的相对路径相对进程工作目录解析
-import("../compiler.ham")
-{ os } = import("os")
-src = "import(\"./tests/import_helper.ham\")\n" +
-  "import(\"./tests/import_helper.ham\")\n" +
-  "{ os } = import(\"os\")\n" +
-  "main = os.output(helper + \"\\n\")\n"
+import ("../compiler.ham")
+{ os } = import ("os")
+src =
+  "import(\"./tests/import_helper.ham\")\n" + "import(\"./tests/import_helper.ham\")\n" +
+  "{ os } = import(\"os\")\n" + "main = os.output(helper + \"\\n\")\n"
 main = os.writeFile("/tmp/ham_boot_import_mod.ll", compile(src, "main"))

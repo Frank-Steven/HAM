@@ -1,15 +1,11 @@
-import("../compiler.ham")
+import ("../compiler.ham")
 // 参数包错误模型（0x00 §0x02/§0x04）：参数包标注暂不支持；固定实参不足 →
 // 参数数量不匹配；spread 非数组；非参数包函数接受编译期不可知长度的 spread。
 // golden 锁定 IR 中的 ERROR 注释
-{ os } = import("os")
-src = "{ os } = import(\"os\")\n" +
-  "bad1 <- (...rest: Int) => 1\n" +
-  "p <- (x, ...rest) => x\n" +
-  "bad2 = p()\n" +
-  "add2 <- (x, y) => x + y\n" +
-  "bad3 = add2(5...)\n" +
-  "bad4 <- (...ys) => add2(ys...)\n" +
-  "bad4r = bad4(1, 2, 3)\n" +
+{ os } = import ("os")
+src =
+  "{ os } = import(\"os\")\n" + "bad1 <- (...rest: Int) => 1\n" + "p <- (x, ...rest) => x\n" +
+  "bad2 = p()\n" + "add2 <- (x, y) => x + y\n" + "bad3 = add2(5...)\n" +
+  "bad4 <- (...ys) => add2(ys...)\n" + "bad4r = bad4(1, 2, 3)\n" +
   "main = { a = bad1, b = bad2, c = bad3, d = bad4r }\n"
 main = os.output(compile(src, "main"))

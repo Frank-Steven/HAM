@@ -1,22 +1,14 @@
-import("../compiler.ham")
+import ("../compiler.ham")
 // 泛型 <T: C> 模式匹配（0x00 §0x05）：从同标注实参推断类型参数；约束按
 // 范畴标注落地（推断 ⊆ 声明）；函数链分支的泛型参与命中筛选；
 // 全动态实参时约束降级为运行时断言（stdin 喂 1，断言通过）
-{ os } = import("os")
-src = "{ os } = import(\"os\")\n" +
-  "add2 = <T: Num>(x: T, y: T) -> Num => x + y\n" +
-  "a = add2(1, 2)\n" +
-  "b = add2(1.5, 2.5)\n" +
-  "first = <T>(x: T, y: T) => x\n" +
-  "c = first(7, 8)\n" +
-  "d = first(\"l\", \"r\")\n" +
-  "f <- <T: Num>(x: T) => x + 100 <| (x: String) => 999\n" +
-  "e = f(5)\n" +
-  "g = f(\"s\")\n" +
-  "dyn = <T: Num>(x: T, y: T) => x * 10 + y\n" +
-  "xs = [3, 4]\n" +
-  "i = os.inputInt.value\n" +
-  "h = dyn(xs[i], xs[1 - i])\n" +
+{ os } = import ("os")
+src =
+  "{ os } = import(\"os\")\n" + "add2 = <T: Num>(x: T, y: T) -> Num => x + y\n" + "a = add2(1, 2)\n" +
+  "b = add2(1.5, 2.5)\n" + "first = <T>(x: T, y: T) => x\n" + "c = first(7, 8)\n" +
+  "d = first(\"l\", \"r\")\n" + "f <- <T: Num>(x: T) => x + 100 <| (x: String) => 999\n" +
+  "e = f(5)\n" + "g = f(\"s\")\n" + "dyn = <T: Num>(x: T, y: T) => x * 10 + y\n" + "xs = [3, 4]\n" +
+  "i = os.inputInt.value\n" + "h = dyn(xs[i], xs[1 - i])\n" +
   "main = os.output(str(a) + \" \" + str(b) + \" \" + str(c) + \" \" + d + \" \" +" +
   " str(e) + \" \" + str(g) + \" \" + str(h) + \"\\n\")\n"
 main = os.writeFile("/tmp/ham_boot_gen.ll", compile(src, "main"))

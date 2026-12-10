@@ -1,28 +1,19 @@
-import("../compiler.ham")
+import ("../compiler.ham")
 // 条件范畴 {...| f} 与终止性模式匹配（0x00 §0x01）：
 // - 定义域标注的判出语义（"s" is Even 编译期为假，不是类型错误）
 // - 可证终止谓词的运行时判定：无自引用（Even）、倒计时递归（down）、
 //   参数包尾递归（pa）；字面量与符号值都降级为运行时判定
 // - 嵌套：union 成分（Even | Dn）、组合字段（{ x: Even }）；isnt 取反
-{ os } = import("os")
-src = "{ os } = import(\"os\")\n" +
-  "Even = {...| (x: Int) -> Bool => x % 2 == 0 }\n" +
-  "a = 4 is Even\n" +
-  "b = 5 is Even\n" +
-  "c = \"s\" is Even\n" +
-  "down <- (n: Int) -> Bool => if (n <= 0) true else down(n - 2)\n" +
-  "Dn = {...| down}\n" +
+{ os } = import ("os")
+src =
+  "{ os } = import(\"os\")\n" + "Even = {...| (x: Int) -> Bool => x % 2 == 0 }\n" +
+  "a = 4 is Even\n" + "b = 5 is Even\n" + "c = \"s\" is Even\n" +
+  "down <- (n: Int) -> Bool => if (n <= 0) true else down(n - 2)\n" + "Dn = {...| down}\n" +
   "d = 5 is Dn\n" +
   "pa <- (h, ...rest) => if (h <= 0) false else if (Array.length(rest) == 0) true else pa(rest...)\n" +
-  "P = {...| pa}\n" +
-  "e = 5 is P\n" +
-  "f = (0 - 1) is P\n" +
-  "i = os.inputInt.value\n" +
-  "g = i is Even\n" +
-  "h = i isnt Even\n" +
-  "ub = i is (Even | Dn)\n" +
-  "p = [{ x = 4 }, { x = 3 }][i % 2]\n" +
-  "k = p is { x: Even }\n" +
+  "P = {...| pa}\n" + "e = 5 is P\n" + "f = (0 - 1) is P\n" + "i = os.inputInt.value\n" +
+  "g = i is Even\n" + "h = i isnt Even\n" + "ub = i is (Even | Dn)\n" +
+  "p = [{ x = 4 }, { x = 3 }][i % 2]\n" + "k = p is { x: Even }\n" +
   "main = os.output(str(a) + \" \" + str(b) + \" \" + str(c) + \" \" + str(d) + \" \" +" +
   " str(e) + \" \" + str(f) + \" \" + str(g) + \" \" + str(h) + \" \" + str(ub) +" +
   " \" \" + str(k) + \"\\n\")\n"

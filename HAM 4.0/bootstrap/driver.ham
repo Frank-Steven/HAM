@@ -3,7 +3,7 @@
 // runtime.ham 自动并入），编译后写 /tmp/hamc1_out.ll。
 // 输入路径无 argv 神谕而硬编码（0x02：最小神谕集）；自编译时输入为
 // 只含一行 import("./driver.ham") 的转发文件（见 fixpoint.sh）
-import("./compiler.ham")
+import ("./compiler.ham")
 
 src = os.readFile("/tmp/hamc1_input.ham").value
 

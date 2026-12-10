@@ -1,22 +1,16 @@
-import("../compiler.ham")
+import ("../compiler.ham")
 // 参数包（0x00 §0x04）：...rest 吸收多余实参为数组；.... 在严格匹配下退化为 ...；
 // spread 调用 f(args...) 展开数组为逐个实参；函数链 spread 走运行时分派
 // （长度守卫 + 命中调用 + <| 覆写合并）
-{ os } = import("os")
-src = "{ os } = import(\"os\")\n" +
-  "restOf <- (h, ...rest) => rest\n" +
+{ os } = import ("os")
+src =
+  "{ os } = import(\"os\")\n" + "restOf <- (h, ...rest) => rest\n" +
   "sum <- (...xs) => if (Array.length(xs) == 0) 0 else xs[0] + sum(restOf(xs...)...)\n" +
-  "a = sum(1, 2, 3, 4)\n" +
-  "b = sum()\n" +
-  "fsum <- (h, ...rest) => h + fsum(rest...) <| () => 0\n" +
-  "c = fsum(1, 2, 3, 4)\n" +
-  "d = fsum()\n" +
-  "nargs <- (....xs) => Array.length(xs)\n" +
-  "e = nargs(1, 2, 3)\n" +
-  "fwd <- (...ys) => nargs(ys...)\n" +
-  "f = fwd(4, 5)\n" +
-  "weigh <- (x, ...rest) => x * 100 + Array.length(rest)\n" +
-  "g = weigh(5, 6, 7)\n" +
+  "a = sum(1, 2, 3, 4)\n" + "b = sum()\n" +
+  "fsum <- (h, ...rest) => h + fsum(rest...) <| () => 0\n" + "c = fsum(1, 2, 3, 4)\n" +
+  "d = fsum()\n" + "nargs <- (....xs) => Array.length(xs)\n" + "e = nargs(1, 2, 3)\n" +
+  "fwd <- (...ys) => nargs(ys...)\n" + "f = fwd(4, 5)\n" +
+  "weigh <- (x, ...rest) => x * 100 + Array.length(rest)\n" + "g = weigh(5, 6, 7)\n" +
   "h = weigh(5)\n" +
   "main = os.output(str(a) + \" \" + str(b) + \" \" + str(c) + \" \" + str(d) + \" \" +" +
   " str(e) + \" \" + str(f) + \" \" + str(g) + \" \" + str(h) + \"\\n\")\n"

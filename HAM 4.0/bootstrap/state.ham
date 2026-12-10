@@ -6,14 +6,37 @@
 
 // out = 指令行块数组 + outP 待并入行缓冲（分块累积，避免 O(L²) 字符串拷贝与存留）
 // funcs = 已完成的函数文本数组
-st0 = { out = [], outP = [], counter = 0, numGlobals = 0, globalsA = [], globalsP = [],
-        types = "", hasRuntime = false, hasTypes = false, hasLibc = false,
-        decls = "", hasPrintf = false, hasScanfDecl = false,
-        hasScanf = false, hasScanfInt = false, hasRand = false,
-        funcs = [], fnCounter = 0, cloCounter = 0, envCounter = 0,
-        envs = [[{ id = 0, items = [], parent = -1 }]],
-        compiled = [], lazy = [], curLabel = "entry", icallDepth = 0,
-        icallAncestors = [], preDesc = [], usafe = false }
+st0 =
+  {
+    out = [],
+    outP = [],
+    counter = 0,
+    numGlobals = 0,
+    globalsA = [],
+    globalsP = [],
+    types = "",
+    hasRuntime = false,
+    hasTypes = false,
+    hasLibc = false,
+    decls = "",
+    hasPrintf = false,
+    hasScanfDecl = false,
+    hasScanf = false,
+    hasScanfInt = false,
+    hasRand = false,
+    funcs = [],
+    fnCounter = 0,
+    cloCounter = 0,
+    envCounter = 0,
+    envs = [[{ id = 0, items = [], parent = -1 }]],
+    compiled = [],
+    lazy = [],
+    curLabel = "entry",
+    icallDepth = 0,
+    icallAncestors = [],
+    preDesc = [],
+    usafe = false
+  }
 
 // 小数组直接拼接（仅用于 ≤64 行的待并入缓冲）
 joinFlat = arr => Array.fold(arr, "", (a, s) => a + s)
@@ -26,8 +49,7 @@ pushLine = (arr, pen, s) =>
 // 全局常量区分块累积（与 out/outP 同构：避免 st.globals 单串追加的 O(N²) 拷贝，
 // 自编译 1.6 万全局常量时无 GC 的旧版本存留是主要内存来源）
 pushGlobal = (st, s) =>
-  let { p = pushLine(st.globalsA, st.globalsP, s) } in
-  st <| { globalsA = p.arr, globalsP = p.pen }
+  let { p = pushLine(st.globalsA, st.globalsP, s) } in st <| { globalsA = p.arr, globalsP = p.pen }
 
 // 平衡合并：相邻两两拼接，总拷贝 O(L log n)
 mergePairs = (arr, i, acc) =>
@@ -37,16 +59,13 @@ mergePairs = (arr, i, acc) =>
 
 balJoin <- arr =>
   if (Array.length(arr) == 0) ""
-  else if (Array.length(arr) == 1) arr[0]
-  else balJoin(mergePairs(arr, 0, []))
+  else if (Array.length(arr) == 1) arr[0] else balJoin(mergePairs(arr, 0, []))
 
 // 收割：块数组 + 待并入缓冲 → 完整文本
-harvest = (arr, pen) =>
-  balJoin(if (Array.length(pen) == 0) arr else arr + [joinFlat(pen)])
+harvest = (arr, pen) => balJoin(if (Array.length(pen) == 0) arr else arr + [joinFlat(pen)])
 
 stEmit = (st, line) =>
-  let { p = pushLine(st.out, st.outP, "  " + line + "\n") } in
-  (st <| { out = p.arr, outP = p.pen })
+  let { p = pushLine(st.out, st.outP, "  " + line + "\n") } in (st <| { out = p.arr, outP = p.pen })
 
 stFresh = st => { name = "%" + str(st.counter), st = st <| { counter = st.counter + 1 } }
 
@@ -70,139 +89,153 @@ ensureScanfDecl = st =>
 
 needPrintf = st =>
   if (st.hasPrintf) st
-  else pushGlobal(st <| { hasPrintf = true,
-                decls = st.decls + "declare i32 @printf(ptr, ...)\n" },
-                "@.fmt.s = private unnamed_addr constant [3 x i8] c\"%s\\00\"\n" +
-                  "@.fmt.d = private unnamed_addr constant [5 x i8] c\"%lld\\00\"\n" +
-                  "@.fmt.f = private unnamed_addr constant [3 x i8] c\"%f\\00\"\n" +
-                  "@.fmt.c = private unnamed_addr constant [3 x i8] c\"%c\\00\"\n" +
-                  "@.fmt.d32 = private unnamed_addr constant [3 x i8] c\"%d\\00\"\n")
+  else pushGlobal(
+      st <| { hasPrintf = true, decls = st.decls + "declare i32 @printf(ptr, ...)\n" },
+      "@.fmt.s = private unnamed_addr constant [3 x i8] c\"%s\\00\"\n" +
+      "@.fmt.d = private unnamed_addr constant [5 x i8] c\"%lld\\00\"\n" +
+      "@.fmt.f = private unnamed_addr constant [3 x i8] c\"%f\\00\"\n" +
+      "@.fmt.c = private unnamed_addr constant [3 x i8] c\"%c\\00\"\n" +
+      "@.fmt.d32 = private unnamed_addr constant [3 x i8] c\"%d\\00\"\n"
+    )
 
 needScanf = st =>
   ensureScanfDecl(
     if (st.hasScanf) st
-    else pushGlobal(st <| { hasScanf = true },
-                    "@.scanf.fmt = private unnamed_addr constant [9 x i8] c\"%255[^\\0A]\\00\"\n" +
-                    "@inbuf = global [256 x i8] zeroinitializer\n"))
+    else pushGlobal(
+        st <| { hasScanf = true },
+        "@.scanf.fmt = private unnamed_addr constant [9 x i8] c\"%255[^\\0A]\\00\"\n" +
+        "@inbuf = global [256 x i8] zeroinitializer\n"
+      )
+  )
 
 needScanfInt = st =>
   ensureScanfDecl(
     if (st.hasScanfInt) st
-    else pushGlobal(st <| { hasScanfInt = true },
-                    "@.scanf.fmt.d = private unnamed_addr constant [5 x i8] c\"%lld\\00\"\n" +
-                    "@inbuf.d = global i64 0\n"))
+    else pushGlobal(
+        st <| { hasScanfInt = true },
+        "@.scanf.fmt.d = private unnamed_addr constant [5 x i8] c\"%lld\\00\"\n" +
+        "@inbuf.d = global i64 0\n"
+      )
+  )
 
 needRand = st =>
-  if (st.hasRand) st
-  else (st <| { hasRand = true, decls = st.decls + "declare i32 @rand()\n" })
+  if (st.hasRand) st else (st <| { hasRand = true, decls = st.decls + "declare i32 @rand()\n" })
 
 // boxed 运行时：类型定义与 legacy shim 声明（一次性全部登记；
 // 翻转路径下 shim 不被调用，declare 为无害死声明）
 needHcTypes = st =>
   if (st.hasTypes) st
-  else (st <| { hasTypes = true,
-                types = st.types +
-                  "%HamValue = type { i32, i64 }\n" +
-                  "%HamString = type { i64, ptr }\n" +
-                  "%HamArray = type { i64, ptr }\n" +
-                  "%HamComb = type { i64, ptr, ptr }\n" })
+  else (
+      st <|
+      {
+        hasTypes = true,
+        types = st.types + "%HamValue = type { i32, i64 }\n" + "%HamString = type { i64, ptr }\n" +
+        "%HamArray = type { i64, ptr }\n" + "%HamComb = type { i64, ptr, ptr }\n"
+      }
+    )
 
 // libc 声明（Unsafe 內建的后端；无垫片后的唯一外部依赖）
 needLibc = st =>
   if (st.hasLibc) st
-  else (st <| { hasLibc = true,
-                decls = st.decls +
-                  "declare ptr @malloc(i64)\n" +
-                  "declare void @free(ptr)\n" +
-                  "declare ptr @memcpy(ptr, ptr, i64)\n" +
-                  "declare i32 @memcmp(ptr, ptr, i64)\n" +
-                  "declare i64 @write(i32, ptr, i64)\n" +
-                  "declare i64 @read(i32, ptr, i64)\n" +
-                  "declare void @exit(i32)\n" +
-                  "declare i32 @open(ptr, i32, ...)\n" +
-                  "declare i32 @close(i32)\n" +
-                  "declare i64 @lseek(i32, i64, i32)\n" })
+  else (
+      st <|
+      {
+        hasLibc = true,
+        decls = st.decls + "declare ptr @malloc(i64)\n" + "declare void @free(ptr)\n" +
+        "declare ptr @memcpy(ptr, ptr, i64)\n" + "declare i32 @memcmp(ptr, ptr, i64)\n" +
+        "declare i64 @write(i32, ptr, i64)\n" + "declare i64 @read(i32, ptr, i64)\n" +
+        "declare void @exit(i32)\n" + "declare i32 @open(ptr, i32, ...)\n" +
+        "declare i32 @close(i32)\n" + "declare i64 @lseek(i32, i64, i32)\n"
+      }
+    )
 
 needRuntime = st =>
   let { stT = needHcTypes(st) } in
   if (stT.hasRuntime) stT
-  else (stT <| { hasRuntime = true,
-                decls = stT.decls +
-                  "declare ptr @ham_str_concat(ptr, ptr)\n" +
-                  "declare i32 @ham_str_eq(ptr, ptr)\n" +
-                  "declare %HamValue @ham_str_at(ptr, i64)\n" +
-                  "declare ptr @ham_int_to_str(i64)\n" +
-                  "declare ptr @ham_double_to_str(double)\n" +
-                  "declare ptr @ham_char_to_str(i64)\n" +
-                  "declare ptr @ham_array_new(i64)\n" +
-                  "declare ptr @ham_array_concat(ptr, ptr)\n" +
-                  "declare ptr @ham_array_modify(ptr, i64, %HamValue)\n" +
-                  "declare ptr @ham_comb_new(i64)\n" +
-                  "declare ptr @ham_comb_newk(i64, ptr)\n" +
-                  "declare ptr @ham_closure_new(ptr, ptr)\n" +
-                  "declare ptr @ham_array_map(ptr, ptr)\n" +
-                  "declare ptr @ham_array_filter(ptr, ptr)\n" +
-                  "declare %HamValue @ham_array_fold(ptr, %HamValue, ptr)\n" +
-                  "declare ptr @ham_thunk_new(ptr, ptr)\n" +
-                  "declare %HamValue @ham_force(%HamValue)\n" +
-                  "declare %HamValue @ham_os_input()\n" +
-                  "declare %HamValue @ham_os_read_file(ptr)\n" +
-                  "declare %HamValue @ham_os_write_file(ptr, ptr)\n" +
-                  "declare void @ham_os_output(%HamValue)\n" +
-                  "declare void @ham_trap(ptr)\n" +
-                  // 动态分派回退（编译期类型未知的装箱值操作）
-                  "declare ptr @ham_str_of(%HamValue)\n" +
-                  "declare %HamValue @ham_comb_proj(%HamValue, ptr)\n" +
-                  "declare %HamValue @ham_at(%HamValue, %HamValue)\n" +
-                  "declare %HamValue @ham_len(%HamValue)\n" +
-                  "declare %HamValue @ham_arith(i32, %HamValue, %HamValue)\n" +
-                  "declare %HamValue @ham_cmp(i32, %HamValue, %HamValue)\n" +
-                  "declare %HamValue @ham_code(%HamValue)\n" +
-                  "declare ptr @ham_dyn_map(%HamValue, ptr)\n" +
-                  "declare ptr @ham_dyn_filter(%HamValue, ptr)\n" +
-                  "declare %HamValue @ham_dyn_fold(%HamValue, %HamValue, ptr)\n" +
-                  "declare %HamValue @ham_comb_override(%HamValue, %HamValue)\n" +
-                  "declare %HamValue @ham_arr_at(ptr, i64)\n" +
-                  "declare %HamValue @ham_dyn_modify(%HamValue, %HamValue, %HamValue)\n" })
+  else (
+      stT <|
+      {
+        hasRuntime = true,
+        decls = stT.decls + "declare ptr @ham_str_concat(ptr, ptr)\n" +
+        "declare i32 @ham_str_eq(ptr, ptr)\n" + "declare %HamValue @ham_str_at(ptr, i64)\n" +
+        "declare ptr @ham_int_to_str(i64)\n" + "declare ptr @ham_double_to_str(double)\n" +
+        "declare ptr @ham_char_to_str(i64)\n" + "declare ptr @ham_array_new(i64)\n" +
+        "declare ptr @ham_array_concat(ptr, ptr)\n" +
+        "declare ptr @ham_array_modify(ptr, i64, %HamValue)\n" +
+        "declare ptr @ham_comb_new(i64)\n" + "declare ptr @ham_comb_newk(i64, ptr)\n" +
+        "declare ptr @ham_closure_new(ptr, ptr)\n" +
+        "declare ptr @ham_array_map(ptr, ptr)\n" +
+        "declare ptr @ham_array_filter(ptr, ptr)\n" +
+        "declare %HamValue @ham_array_fold(ptr, %HamValue, ptr)\n" +
+        "declare ptr @ham_thunk_new(ptr, ptr)\n" +
+        "declare %HamValue @ham_force(%HamValue)\n" + "declare %HamValue @ham_os_input()\n" +
+        "declare %HamValue @ham_os_read_file(ptr)\n" +
+        "declare %HamValue @ham_os_write_file(ptr, ptr)\n" +
+        "declare void @ham_os_output(%HamValue)\n" + "declare void @ham_trap(ptr)\n" +
+        // 动态分派回退（编译期类型未知的装箱值操作）
+        "declare ptr @ham_str_of(%HamValue)\n" +
+        "declare %HamValue @ham_comb_proj(%HamValue, ptr)\n" +
+        "declare %HamValue @ham_at(%HamValue, %HamValue)\n" +
+        "declare %HamValue @ham_len(%HamValue)\n" +
+        "declare %HamValue @ham_arith(i32, %HamValue, %HamValue)\n" +
+        "declare %HamValue @ham_cmp(i32, %HamValue, %HamValue)\n" +
+        "declare %HamValue @ham_code(%HamValue)\n" +
+        "declare ptr @ham_dyn_map(%HamValue, ptr)\n" +
+        "declare ptr @ham_dyn_filter(%HamValue, ptr)\n" +
+        "declare %HamValue @ham_dyn_fold(%HamValue, %HamValue, ptr)\n" +
+        "declare %HamValue @ham_comb_override(%HamValue, %HamValue)\n" +
+        "declare %HamValue @ham_arr_at(ptr, i64)\n" +
+        "declare %HamValue @ham_dyn_modify(%HamValue, %HamValue, %HamValue)\n"
+      }
+    )
 
 escChar = c =>
   if (c == '"') "\\22"
   else if (c == '\\') "\\5C"
   else if (c == '\n') "\\0A"
-  else if (c == '\t') "\\09"
-  else "" + c
+  else if (c == '\t') "\\09" else "" + c
 
 escapeIr <- (s, i, acc) =>
-  if (i >= Array.length(s)) acc
-  else escapeIr(s, i + 1, acc + escChar(s[i]))
+  if (i >= Array.length(s)) acc else escapeIr(s, i + 1, acc + escChar(s[i]))
 
 addGlobalString = (st, s) =>
-  { name = "@.str." + str(st.numGlobals),
-    st = pushGlobal(st <| { numGlobals = st.numGlobals + 1 },
-                 "@.str." + str(st.numGlobals) +
-                   " = private unnamed_addr constant [" + str(Array.length(s) + 1) +
-                   " x i8] c\"" + escapeIr(s, 0, "") + "\\00\"\n") }
+  {
+    name = "@.str." + str(st.numGlobals),
+    st = pushGlobal(
+      st <| { numGlobals = st.numGlobals + 1 },
+      "@.str." + str(st.numGlobals) + " = private unnamed_addr constant [" +
+      str(Array.length(s) + 1) + " x i8] c\"" + escapeIr(s, 0, "") + "\\00\"\n"
+    )
+  }
 
 // 编译期字符串物化为全局 HamString 对象（调用前须 needRuntime）
 addGlobalHString = (st, s) =>
-  let { g = addGlobalString(st, s) } in
-  let { n = str(g.st.numGlobals) } in
-  { name = "@.hstr." + n,
-    st = pushGlobal(g.st <| { numGlobals = g.st.numGlobals + 1 },
-                   "@.hstr." + n +
-                     " = private unnamed_addr constant %HamString { i64 " +
-                     str(Array.length(s)) + ", ptr " + g.name + " }\n") }
+  let { g = addGlobalString(st, s), n = str(g.st.numGlobals) } in
+  {
+    name = "@.hstr." + n,
+    st = pushGlobal(
+      g.st <| { numGlobals = g.st.numGlobals + 1 },
+      "@.hstr." + n + " = private unnamed_addr constant %HamString { i64 " + str(Array.length(s)) +
+      ", ptr " + g.name + " }\n"
+    )
+  }
 
 // 编译期常量值的 %HamValue 静态初始化文本（供全局常量数组槽位使用）
 constHvInit = (st, v) =>
   if (v.tag == "opnd")
-    (if ((v.ty == "i64") && isLitNum(v.text, 0))
-       { st = st, text = "%HamValue { i32 1, i64 " + v.text + " }", ok = true }
-     else if ((v.ty == "i1") && ((v.text == "0") || (v.text == "1")))
-       { st = st, text = "%HamValue { i32 4, i64 " + v.text + " }", ok = true }
-     else if (v.ty == "double")
-       { st = st, text = "%HamValue { i32 2, i64 bitcast (double " + v.text + " to i64) }", ok = true }
-     else { st = st, text = "", ok = false })
+    (
+      if ((v.ty == "i64") && isLitNum(v.text, 0))
+        { st = st, text = "%HamValue { i32 1, i64 " + v.text + " }", ok = true }
+      else if ((v.ty == "i1") && ((v.text == "0") || (v.text == "1")))
+        { st = st, text = "%HamValue { i32 4, i64 " + v.text + " }", ok = true }
+      else if (v.ty == "double")
+        {
+          st = st,
+          text = "%HamValue { i32 2, i64 bitcast (double " + v.text + " to i64) }",
+          ok = true
+        }
+      else { st = st, text = "", ok = false }
+    )
   else if (v.tag == "charc")
     { st = st, text = "%HamValue { i32 3, i64 " + str(code(v.c)) + " }", ok = true }
   else if (v.tag == "strc")
@@ -210,85 +243,92 @@ constHvInit = (st, v) =>
     { st = g.st, text = "%HamValue { i32 5, i64 ptrtoint (ptr " + g.name + " to i64) }", ok = true }
   else if (v.tag == "empty")
     { st = st, text = "%HamValue { i32 0, i64 0 }", ok = true }
-  // 已全局化的容器值（@.hstr/@.harr/@.hcomb）直接引用
+    // 已全局化的容器值（@.hstr/@.harr/@.hcomb）直接引用
   else if ((v.tag == "hstr") && (v.ptr[0] == '@'))
     { st = st, text = "%HamValue { i32 5, i64 ptrtoint (ptr " + v.ptr + " to i64) }", ok = true }
   else if ((v.tag == "harr") && (v.ptr[0] == '@'))
     { st = st, text = "%HamValue { i32 6, i64 ptrtoint (ptr " + v.ptr + " to i64) }", ok = true }
   else if ((v.tag == "hcomb") && (v.ptr[0] == '@'))
     { st = st, text = "%HamValue { i32 7, i64 ptrtoint (ptr " + v.ptr + " to i64) }", ok = true }
-  // 全常量组合递归物化为全局 HamComb
+    // 全常量组合递归物化为全局 HamComb
   else if (v.tag == "comb")
     let { r = constCombInit(st, v.items, 0, []) } in
-    (if (r.ok)
-       let { g = addGlobalHComb(r.st, Array.map(v.items, it => it.key), r.inits) } in
-       { st = g.st, text = "%HamValue { i32 7, i64 ptrtoint (ptr " + g.name + " to i64) }", ok = true }
-     else { st = r.st, text = "", ok = false })
+    (
+      if (r.ok)
+        let { g = addGlobalHComb(r.st, Array.map(v.items, it => it.key), r.inits) } in
+        {
+          st = g.st,
+          text = "%HamValue { i32 7, i64 ptrtoint (ptr " + g.name + " to i64) }",
+          ok = true
+        }
+      else { st = r.st, text = "", ok = false }
+    )
   else { st = st, text = "", ok = false }
 
 constCombInit <- (st, items, i, acc) =>
   if (i >= Array.length(items)) { st = st, inits = acc, ok = true }
-  else
-    let { ci = constHvInit(st, items[i].value) } in
+  else let { ci = constHvInit(st, items[i].value) } in
     if (ci.ok) constCombInit(ci.st, items, i + 1, acc + [ci.text])
     else { st = ci.st, inits = acc, ok = false }
 
 // 全常量数组物化为全局 HamArray：ops 表这类字面量数组的 SSA 引用只在 main
 // 上下文合法，全局化后跨函数捕获/引用才是合法 IR
 addGlobalHArray = (st, vals, inits) =>
-  let { st0 = needRuntime(st) } in
-  let { n = str(st0.numGlobals) } in
-  let { slotG = "@.harr.slots." + n } in
-  let { body = Array.fold(inits, "", (acc, t) =>
-        if (acc == "") t else acc + ", " + t) } in
-  { name = "@.harr." + n,
-    st = pushGlobal(st0 <| { numGlobals = st0.numGlobals + 1 },
-                   slotG + " = private unnamed_addr constant [" + str(Array.length(vals)) +
-                     " x %HamValue] [ " + body + " ]\n" +
-                   "@.harr." + n + " = private unnamed_addr constant %HamArray { i64 " +
-                     str(Array.length(vals)) + ", ptr " + slotG + " }\n") }
+  let {
+    st0 = needRuntime(st),
+    n = str(st0.numGlobals),
+    slotG = "@.harr.slots." + n,
+    body = Array.fold(inits, "", (acc, t) => if (acc == "") t else acc + ", " + t)
+  } in
+  {
+    name = "@.harr." + n,
+    st = pushGlobal(
+      st0 <| { numGlobals = st0.numGlobals + 1 },
+      slotG + " = private unnamed_addr constant [" + str(Array.length(vals)) + " x %HamValue] [ " +
+      body + " ]\n" + "@.harr." + n + " = private unnamed_addr constant %HamArray { i64 " +
+      str(Array.length(vals)) + ", ptr " + slotG + " }\n"
+    )
+  }
 
 // 字符串值 → HamString* 操作数文本（charc 与运行时 i8 字符经 ham_char_to_str）
 strToHPtr = (st, v) =>
   if (v.tag == "hstr") { st = st, text = v.ptr }
   else if (v.tag == "strc")
-    let { st1 = needRuntime(st) } in
-    let { g = addGlobalHString(st1, v.v) } in { st = g.st, text = g.name }
+    let { st1 = needRuntime(st), g = addGlobalHString(st1, v.v) } in { st = g.st, text = g.name }
   else if (v.tag == "charc")
-    let { st1 = needRuntime(st) } in
-    let { r = emitRtToStr(st1, "rtCharToStr",
-              "call ptr @ham_char_to_str(i64 " + str(code(v.c)) + ")", str(code(v.c))) } in
+    let {
+      st1 = needRuntime(st),
+      r = emitRtToStr(
+        st1,
+        "rtCharToStr",
+        "call ptr @ham_char_to_str(i64 " + str(code(v.c)) + ")",
+        str(code(v.c))
+      )
+    } in
     { st = r.st, text = r.v }
   else if ((v.tag == "opnd") && (v.ty == "i8"))
-    let { st1 = needRuntime(st) } in
-    let { z = stEmitVal(st1, "zext i8 " + v.text + " to i64") } in
-    let { r = emitRtToStr(z.st, "rtCharToStr",
-              "call ptr @ham_char_to_str(i64 " + z.name + ")", z.name) } in
+    let {
+      st1 = needRuntime(st),
+      z = stEmitVal(st1, "zext i8 " + v.text + " to i64"),
+      r = emitRtToStr(z.st, "rtCharToStr", "call ptr @ham_char_to_str(i64 " + z.name + ")", z.name)
+    } in
     { st = r.st, text = r.v }
   else if ((v.tag == "opnd") && (v.ty == "i64"))
-    let { st1 = needRuntime(st) } in
-    let { r = emitRtToStr(st1, "rtIntToStr",
-              "call ptr @ham_int_to_str(i64 " + v.text + ")", v.text) } in
+    let {
+      st1 = needRuntime(st),
+      r = emitRtToStr(st1, "rtIntToStr", "call ptr @ham_int_to_str(i64 " + v.text + ")", v.text)
+    } in
     { st = r.st, text = r.v }
   else if ((v.tag == "opnd") && (v.ty == "double"))
-    let { st1 = needRuntime(st) } in
-    let { f = rtLookup(st1, "rtDoubleToStrG") } in
+    let { st1 = needRuntime(st), f = rtLookup(st1, "rtDoubleToStrG") } in
     if (f.ok)
-      let { b = box(f.st, v) } in
-      let { q = rtCallUnboxPtr(b.st, f.v, [b]) } in
-      { st = q.st, text = q.v }
-    else
-      let { r = stEmitVal(f.st, "call ptr @ham_double_to_str(double " + v.text + ")") } in
+      let { b = box(f.st, v), q = rtCallUnboxPtr(b.st, f.v, [b]) } in { st = q.st, text = q.v }
+    else let { r = stEmitVal(f.st, "call ptr @ham_double_to_str(double " + v.text + ")") } in
       { st = r.st, text = r.name }
   else if (v.tag == "hval")
-    let { st1 = needRuntime(st) } in
-    let { f = rtLookup(st1, "rtStrOf") } in
+    let { st1 = needRuntime(st), f = rtLookup(st1, "rtStrOf") } in
     if (f.ok)
-      let { b = box(f.st, v) } in
-      let { q = rtCallUnboxPtr(b.st, f.v, [b]) } in
-      { st = q.st, text = q.v }
-    else
-      let { r = stEmitVal(f.st, "call ptr @ham_str_of(%HamValue " + v.text + ")") } in
+      let { b = box(f.st, v), q = rtCallUnboxPtr(b.st, f.v, [b]) } in { st = q.st, text = q.v }
+    else let { r = stEmitVal(f.st, "call ptr @ham_str_of(%HamValue " + v.text + ")") } in
       { st = r.st, text = r.name }
   else { st = stEmit(st, "; ERROR: 无法转换为字符串指针（" + v.tag + "）"), text = "null" }
-

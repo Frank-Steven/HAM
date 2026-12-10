@@ -3,8 +3,7 @@
 isStrLit = v => (v.tag == "strc") || (v.tag == "charc")
 
 // 字符串路由判别：编译期字符串/字符常量、运行时 HamString、运行时 i8 字符
-isStrLikeV = v => member(v.tag, ["strc", "charc", "hstr"]) ||
-                  ((v.tag == "opnd") && (v.ty == "i8"))
+isStrLikeV = v => member(v.tag, ["strc", "charc", "hstr"]) || ((v.tag == "opnd") && (v.ty == "i8"))
 
 litText = v => if (v.tag == "strc") v.v else "" + v.c
 
@@ -16,133 +15,150 @@ emitStrConcat = (st, l, r) =>
   else if ((l.tag == "hval") || (r.tag == "hval")) emitDynArith(st, "+", l, r)
   else if (member(l.tag, ["comb", "hcomb", "empty"]) || member(r.tag, ["comb", "hcomb", "empty"]))
     { st = st, v = emptyV }
-  else
-    let { f = rtLookup(st, "rtStrConcat") } in
+  else let { f = rtLookup(st, "rtStrConcat") } in
     if (f.ok)
       // runtime.ham 实现：两侧先归一为 HamString*（标量经 rtCharToStr/rtIntToStr
       // 翻转，与 legacy 的 strToHPtr 行为一致），再装箱走统一 ABI
-      let { lh = strToHPtr(f.st, l) } in
-      let { rh = strToHPtr(lh.st, r) } in
-      let { bl = boxPtr(rh.st, lh.text, 5) } in
-      let { br = boxPtr(bl.st, rh.text, 5) } in
-      let { q = rtCallUnboxPtr(br.st, f.v, [bl, br]) } in
+      let {
+        lh = strToHPtr(f.st, l),
+        rh = strToHPtr(lh.st, r),
+        bl = boxPtr(rh.st, lh.text, 5),
+        br = boxPtr(bl.st, rh.text, 5),
+        q = rtCallUnboxPtr(br.st, f.v, [bl, br])
+      } in
       { st = q.st, v = hstrV(q.v) }
-    else
-      let { lh = strToHPtr(f.st, l) } in
-      let { rh = strToHPtr(lh.st, r) } in
-      let { c = stEmitVal(rh.st, "call ptr @ham_str_concat(ptr " + lh.text + ", ptr " + rh.text + ")") } in
+    else let {
+        lh = strToHPtr(f.st, l),
+        rh = strToHPtr(lh.st, r),
+        c = stEmitVal(rh.st, "call ptr @ham_str_concat(ptr " + lh.text + ", ptr " + rh.text + ")")
+      } in
       { st = c.st, v = hstrV(c.name) }
 
 // 终止（ham_trap 翻转）：消息全局 C 字符串装箱为 Int payload 传入 rtTrap
 emitTrap = (st, msgGlobal) =>
   let { f = rtLookup(st, "rtTrap") } in
   if (f.ok)
-    let { bk = boxLit(f.st, 1, "ptrtoint (ptr " + msgGlobal + " to i64)") } in
-    let { c = rtCallBoxed(bk.st, f.v, [bk]) } in
+    let {
+      bk = boxLit(f.st, 1, "ptrtoint (ptr " + msgGlobal + " to i64)"),
+      c = rtCallBoxed(bk.st, f.v, [bk])
+    } in
     c.st
   else stEmit(st, "call void @ham_trap(ptr " + msgGlobal + ")")
 
 // 下标越界检查：失败分支 ham_trap + unreachable，成功分支继续
 stBoundsCheck = (st, idx, len) =>
-  let { g = addGlobalString(needRuntime(st), "array index out of bounds") } in
-  let { badL = stFreshLabel(g.st, "oob") } in
-  let { okL = stFreshLabel(badL.st, "ok") } in
-  let { c1 = stEmitVal(okL.st, "icmp slt i64 " + idx + ", 0") } in
-  let { c2 = stEmitVal(c1.st, "icmp sge i64 " + idx + ", " + len) } in
-  let { c3 = stEmitVal(c2.st, "or i1 " + c1.name + ", " + c2.name) } in
-  let { st1 = stEmit(c3.st, "br i1 " + c3.name + ", label %" + badL.name + ", label %" + okL.name) } in
-  let { st2 = stBeginBlock(st1, badL.name) } in
-  let { st3 = emitTrap(st2, g.name) } in
-  let { st4 = stEmit(st3, "unreachable") } in
+  let {
+    g = addGlobalString(needRuntime(st), "array index out of bounds"),
+    badL = stFreshLabel(g.st, "oob"),
+    okL = stFreshLabel(badL.st, "ok"),
+    c1 = stEmitVal(okL.st, "icmp slt i64 " + idx + ", 0"),
+    c2 = stEmitVal(c1.st, "icmp sge i64 " + idx + ", " + len),
+    c3 = stEmitVal(c2.st, "or i1 " + c1.name + ", " + c2.name),
+    st1 = stEmit(c3.st, "br i1 " + c3.name + ", label %" + badL.name + ", label %" + okL.name),
+    st2 = stBeginBlock(st1, badL.name),
+    st3 = emitTrap(st2, g.name),
+    st4 = stEmit(st3, "unreachable")
+  } in
   stBeginBlock(st4, okL.name)
 
 // 装箱值的类型断言：tag 不符即 trap（编译产物的 as 语义降级，eval 的 {} 判定不变）
 emitCoerce = (st, hv, tagNum, ty, msg) =>
-  let { g = addGlobalString(needRuntime(st), msg) } in
-  let { badL = stFreshLabel(g.st, "bad") } in
-  let { okL = stFreshLabel(badL.st, "ok") } in
-  let { t = stEmitVal(okL.st, "extractvalue %HamValue " + hv + ", 0") } in
-  let { c = stEmitVal(t.st, "icmp ne i32 " + t.name + ", " + str(tagNum)) } in
-  let { st1 = stEmit(c.st, "br i1 " + c.name + ", label %" + badL.name + ", label %" + okL.name) } in
-  let { st2 = stBeginBlock(st1, badL.name) } in
-  let { st3 = emitTrap(st2, g.name) } in
-  let { st4 = stEmit(st3, "unreachable") } in
-  let { st5 = stBeginBlock(st4, okL.name) } in
+  let {
+    g = addGlobalString(needRuntime(st), msg),
+    badL = stFreshLabel(g.st, "bad"),
+    okL = stFreshLabel(badL.st, "ok"),
+    t = stEmitVal(okL.st, "extractvalue %HamValue " + hv + ", 0"),
+    c = stEmitVal(t.st, "icmp ne i32 " + t.name + ", " + str(tagNum)),
+    st1 = stEmit(c.st, "br i1 " + c.name + ", label %" + badL.name + ", label %" + okL.name),
+    st2 = stBeginBlock(st1, badL.name),
+    st3 = emitTrap(st2, g.name),
+    st4 = stEmit(st3, "unreachable"),
+    st5 = stBeginBlock(st4, okL.name)
+  } in
   unboxFromHv(st5, hv, ty)
 
 // 数组长度操作数：编译期已知用字面量，否则 load 头部 len 字段
 arrLenOpnd = (st, arr) =>
   if (arr.len != "") { st = st, text = arr.len }
-  else
-    let { lp = stEmitVal(st, "getelementptr %HamArray, ptr " + arr.ptr + ", i32 0, i32 0") } in
-    let { l = stEmitVal(lp.st, "load i64, ptr " + lp.name) } in { st = l.st, text = l.name }
+  else let {
+      lp = stEmitVal(st, "getelementptr %HamArray, ptr " + arr.ptr + ", i32 0, i32 0"),
+      l = stEmitVal(lp.st, "load i64, ptr " + lp.name)
+    } in
+    { st = l.st, text = l.name }
 
 // 数组下标：ham_arr_at 内含边界检查，越界返回 {}（eval 全函数语义；
 // parser 的 tokAt 依赖 OOB→{} 哨兵终止）；下标类型未知走统一动态 ham_at。
 // 结果一律保持 hval：运行时可能是 {}，静态按元素类型拆箱会让下游
 // 投影/比较在空指针上崩溃——下游全部走全函数的动态分派
 emitArrayAt = (st, arr, idxV) =>
-  let { o = vToOpnd(st, idxV) } in
-  let { p = promote(o.st, o, "i64") } in
+  let { o = vToOpnd(st, idxV), p = promote(o.st, o, "i64") } in
   if (p.ty != "i64")
-    let { st1 = needRuntime(p.st) } in
-    let { ba = box(st1, arr) } in
-    let { bi = box(ba.st, idxV) } in
-    let { f = rtLookup(bi.st, "rtAt") } in
+    let {
+      st1 = needRuntime(p.st),
+      ba = box(st1, arr),
+      bi = box(ba.st, idxV),
+      f = rtLookup(bi.st, "rtAt")
+    } in
     if (f.ok) rtCallBoxed(f.st, f.v, [ba, bi])
-    else
-      let { r = stEmitVal(f.st, "call %HamValue @ham_at(%HamValue " + ba.text +
-                          ", %HamValue " + bi.text + ")") } in
+    else let {
+        r = stEmitVal(
+          f.st,
+          "call %HamValue @ham_at(%HamValue " + ba.text + ", %HamValue " + bi.text + ")"
+        )
+      } in
       { st = r.st, v = hvalV(r.name) }
-  else
-    let { st1 = needRuntime(p.st) } in
-    let { f = rtLookup(st1, "rtArrAt") } in
+  else let { st1 = needRuntime(p.st), f = rtLookup(st1, "rtArrAt") } in
     if (f.ok)
-      let { ba = boxPtr(f.st, arr.ptr, 6) } in
-      let { bi = boxLit(ba.st, 1, p.text) } in
+      let { ba = boxPtr(f.st, arr.ptr, 6), bi = boxLit(ba.st, 1, p.text) } in
       rtCallBoxed(bi.st, f.v, [ba, bi])
-    else
-      let { r = stEmitVal(f.st, "call %HamValue @ham_arr_at(ptr " + arr.ptr + ", i64 " + p.text + ")") } in
+    else let {
+        r = stEmitVal(f.st, "call %HamValue @ham_arr_at(ptr " + arr.ptr + ", i64 " + p.text + ")")
+      } in
       { st = r.st, v = hvalV(r.name) }
 
 // 字符串下标：ham_str_at（shim 自带边界检查），拆出 Char；
 // 装箱下标走统一动态 ham_at（tag5 内部分派 ham_str_at，越界/非整数得 {}）
 emitStrAt = (st, v, idxV) =>
-  let { h = strToHPtr(st, v) } in
-  let { o = vToOpnd(h.st, idxV) } in
-  let { p = promote(o.st, o, "i64") } in
+  let { h = strToHPtr(st, v), o = vToOpnd(h.st, idxV), p = promote(o.st, o, "i64") } in
   if (p.ty != "i64")
-    let { st1 = needRuntime(p.st) } in
-    let { bs = box(st1, v) } in
-    let { bi = box(bs.st, idxV) } in
-    let { f = rtLookup(bi.st, "rtAt") } in
+    let {
+      st1 = needRuntime(p.st),
+      bs = box(st1, v),
+      bi = box(bs.st, idxV),
+      f = rtLookup(bi.st, "rtAt")
+    } in
     if (f.ok) rtCallBoxed(f.st, f.v, [bs, bi])
-    else
-      let { r = stEmitVal(f.st, "call %HamValue @ham_at(%HamValue " + bs.text +
-                          ", %HamValue " + bi.text + ")") } in
+    else let {
+        r = stEmitVal(
+          f.st,
+          "call %HamValue @ham_at(%HamValue " + bs.text + ", %HamValue " + bi.text + ")"
+        )
+      } in
       { st = r.st, v = hvalV(r.name) }
   else
     // rtStrAt 越界得 {}（词法器依赖此终止）：结果保持 hval，拆箱 i8 会把 {} 谎成 NUL
     let { f = rtLookup(p.st, "rtStrAt") } in
     if (f.ok)
-      let { bs = boxPtr(f.st, h.text, 5) } in
-      let { bi = boxLit(bs.st, 1, p.text) } in
+      let { bs = boxPtr(f.st, h.text, 5), bi = boxLit(bs.st, 1, p.text) } in
       rtCallBoxed(bi.st, f.v, [bs, bi])
-    else
-      let { r = stEmitVal(f.st, "call %HamValue @ham_str_at(ptr " + h.text + ", i64 " + p.text + ")") } in
+    else let {
+        r = stEmitVal(f.st, "call %HamValue @ham_str_at(ptr " + h.text + ", i64 " + p.text + ")")
+      } in
       { st = r.st, v = hvalV(r.name) }
 
 // 数组拼接：分配新数组 + memcpy；元素类型一致时延续
 arrayConcatV = (st, a, b) =>
-  let { st1 = needRuntime(st) } in
-  let { f = rtLookup(st1, "rtArrayConcat") } in
+  let { st1 = needRuntime(st), f = rtLookup(st1, "rtArrayConcat") } in
   if (f.ok)
-    let { ba = boxPtr(f.st, a.ptr, 6) } in
-    let { bb = boxPtr(ba.st, b.ptr, 6) } in
-    let { q = rtCallUnboxPtr(bb.st, f.v, [ba, bb]) } in
+    let {
+      ba = boxPtr(f.st, a.ptr, 6),
+      bb = boxPtr(ba.st, b.ptr, 6),
+      q = rtCallUnboxPtr(bb.st, f.v, [ba, bb])
+    } in
     { st = q.st, v = harrV(q.v, "", descMerge(a.elem, b.elem)) }
-  else
-    let { r = stEmitVal(f.st, "call ptr @ham_array_concat(ptr " + a.ptr + ", ptr " + b.ptr + ")") } in
+  else let {
+      r = stEmitVal(f.st, "call ptr @ham_array_concat(ptr " + a.ptr + ", ptr " + b.ptr + ")")
+    } in
     { st = r.st, v = harrV(r.name, "", descMerge(a.elem, b.elem)) }
 
 // 元素类型描述符：统一则记录（标量为 LLVM 类型字符串，容器为嵌套组合），异构或不可装箱则 "" 未知
@@ -156,8 +172,11 @@ vElemTyD <- (v, fuel) =>
   else if (v.tag == "harr") { t = "harr", elem = v.elem }
   else if (v.tag == "hcomb") { t = "hcomb", keys = v.keys, tys = v.tys }
   else if (v.tag == "comb")
-    { t = "hcomb", keys = Array.map(v.items, it => it.key),
-      tys = Array.map(v.items, it => vElemTyD(it.value, fuel - 1)) }
+    {
+      t = "hcomb",
+      keys = Array.map(v.items, it => it.key),
+      tys = Array.map(v.items, it => vElemTyD(it.value, fuel - 1))
+    }
   else ""
 
 vElemTy = v => vElemTyD(v, 6)
@@ -175,27 +194,27 @@ descMerge <- (a, b) =>
   else if (a == "") ""
   else if (b == "") ""
   else if (isDescComb(a) && isDescComb(b) && (a.t == b.t))
-    (if (a.t == "harr") { t = "harr", elem = descMerge(a.elem, b.elem) }
-     else if (strArrEq(a.keys, b.keys, 0))
-       { t = "hcomb", keys = a.keys, tys = descMergeArr(a.tys, b.tys, 0, []) }
-     else "")
+    (
+      if (a.t == "harr") { t = "harr", elem = descMerge(a.elem, b.elem) }
+      else if (strArrEq(a.keys, b.keys, 0))
+        { t = "hcomb", keys = a.keys, tys = descMergeArr(a.tys, b.tys, 0, []) }
+      else ""
+    )
   else ""
 
 descMergeArr <- (a, b, i, acc) =>
-  if (i >= Array.length(a)) acc
-  else descMergeArr(a, b, i + 1, acc + [descMerge(a[i], b[i])])
+  if (i >= Array.length(a)) acc else descMergeArr(a, b, i + 1, acc + [descMerge(a[i], b[i])])
 
-elemUnifyTy = (cur, t) =>
-  if (cur == "?") t
-  else descMerge(cur, t)
+elemUnifyTy = (cur, t) => if (cur == "?") t else descMerge(cur, t)
 
 // 逐槽位装箱并 store
 fillSlots <- (st, vals, slots, i, elem) =>
   if (i >= Array.length(vals)) { st = st, elem = elem }
-  else
-    let { b = box(st, vals[i]) } in
-    let { se = stEmitVal(b.st, "getelementptr %HamValue, ptr " + slots + ", i64 " + str(i)) } in
-    let { st1 = stEmit(se.st, "store %HamValue " + b.text + ", ptr " + se.name) } in
+  else let {
+      b = box(st, vals[i]),
+      se = stEmitVal(b.st, "getelementptr %HamValue, ptr " + slots + ", i64 " + str(i)),
+      st1 = stEmit(se.st, "store %HamValue " + b.text + ", ptr " + se.name)
+    } in
     fillSlots(st1, vals, slots, i + 1, elemUnify(elem, vals[i]))
 
 // ---- 惰性数组元素（0x03：元素是函数应用的结果，首次访问求值并记忆化）----
@@ -206,55 +225,67 @@ isConstNode = node => member(node.kind, ["int", "float", "str", "char", "bool", 
 
 // 物化 thunk：捕获装箱进 HamArray，ham_thunk_new 包装（state=0）
 buildThunk = (st, fnName, caps) =>
-  let { st1 = needRuntime(st) } in
-  let { n = emitArrayNew(st1, Array.length(caps)) } in
-  let { sp = stEmitVal(n.st, "getelementptr %HamArray, ptr " + n.v + ", i32 0, i32 1") } in
-  let { sl = stEmitVal(sp.st, "load ptr, ptr " + sp.name) } in
-  let { vals = Array.map(caps, c => c.value) } in
-  let { filled = fillSlots(sl.st, vals, sl.name, 0, "?") } in
-  let { f = rtLookup(filled.st, "rtThunkNew") } in
-  let { t = if (f.ok)
-        let { bf = boxLit(f.st, 1, "ptrtoint (ptr @" + fnName + " to i64)") } in
-        let { be = boxPtr(bf.st, n.v, 1) } in
-        rtCallUnboxPtr(be.st, f.v, [bf, be])
-      else
-        let { c = stEmitVal(f.st, "call ptr @ham_thunk_new(ptr @" + fnName + ", ptr " + n.v + ")") } in
-        { st = c.st, v = c.name } } in
+  let {
+    st1 = needRuntime(st),
+    n = emitArrayNew(st1, Array.length(caps)),
+    sp = stEmitVal(n.st, "getelementptr %HamArray, ptr " + n.v + ", i32 0, i32 1"),
+    sl = stEmitVal(sp.st, "load ptr, ptr " + sp.name),
+    vals = Array.map(caps, c => c.value),
+    filled = fillSlots(sl.st, vals, sl.name, 0, "?"),
+    f = rtLookup(filled.st, "rtThunkNew"),
+    t = if (f.ok)
+      let {
+        bf = boxLit(f.st, 1, "ptrtoint (ptr @" + fnName + " to i64)"),
+        be = boxPtr(bf.st, n.v, 1)
+      } in
+      rtCallUnboxPtr(be.st, f.v, [bf, be])
+    else let {
+        c = stEmitVal(f.st, "call ptr @ham_thunk_new(ptr @" + fnName + ", ptr " + n.v + ")")
+      } in
+      { st = c.st, v = c.name }
+  } in
   { st = t.st, text = t.v }
 
 // 槽位源：常量立即装箱；其余表达式合成 thunk 闭包（编译期不展开，运行时 force）
 lazySlotSrc = (st, envId, node) =>
   if (isConstNode(node))
-    let { e = evalE(st, envId, node) } in
-    let { b = box(e.st, e.v) } in { st = b.st, text = b.text, ty = vElemTy(e.v) }
-  else
-    let { st0 = st <| { cloCounter = st.cloCounter + 1 } } in
-    let { fn = closV(st0.cloCounter, [], "", node, envId, []) } in
-    let { cc = compileClosureFn(st0, fn, "thunk", "", "") } in
-    let { t = buildThunk(cc.st, cc.name, cc.caps) } in
-    let { b = boxPtr(t.st, t.text, 9) } in
+    let { e = evalE(st, envId, node), b = box(e.st, e.v) } in
+    { st = b.st, text = b.text, ty = vElemTy(e.v) }
+  else let {
+      st0 = st <| { cloCounter = st.cloCounter + 1 },
+      fn = closV(st0.cloCounter, [], "", node, envId, []),
+      cc = compileClosureFn(st0, fn, "thunk", "", ""),
+      t = buildThunk(cc.st, cc.name, cc.caps),
+      b = boxPtr(t.st, t.text, 9)
+    } in
     { st = b.st, text = b.text, ty = cc.elemOut }
 
 fillLazySlots <- (st, envId, items, slots, i, elem) =>
   if (i >= Array.length(items)) { st = st, elem = elem }
-  else
-    let { src = lazySlotSrc(st, envId, items[i]) } in
-    let { se = stEmitVal(src.st, "getelementptr %HamValue, ptr " + slots + ", i64 " + str(i)) } in
-    let { st1 = stEmit(se.st, "store %HamValue " + src.text + ", ptr " + se.name) } in
+  else let {
+      src = lazySlotSrc(st, envId, items[i]),
+      se = stEmitVal(src.st, "getelementptr %HamValue, ptr " + slots + ", i64 " + str(i)),
+      st1 = stEmit(se.st, "store %HamValue " + src.text + ", ptr " + se.name)
+    } in
     fillLazySlots(st1, envId, items, slots, i + 1, elemUnifyTy(elem, src.ty))
 
 // 尝试把数组字面量整体编译为全局常量：全部元素为编译期常量时返回 ok=true
 // （门内允许 comb/array 节点：constHvInit 递归判定，失败回退运行时路由）
 tryConstArray <- (st, envId, items, i, vals, inits, elem) =>
   if (i >= Array.length(items)) { st = st, vals = vals, inits = inits, elem = elem, ok = true }
-  else if (!(isConstNode(items[i]) || member(items[i].kind, ["comb", "array"])))
+  else if (! (isConstNode(items[i]) || member(items[i].kind, ["comb", "array"])))
     { st = st, vals = vals, inits = inits, elem = elem, ok = false }
-  else
-    let { e = evalE(st, envId, items[i]) } in
-    let { ci = constHvInit(e.st, e.v) } in
+  else let { e = evalE(st, envId, items[i]), ci = constHvInit(e.st, e.v) } in
     if (ci.ok)
-      tryConstArray(ci.st, envId, items, i + 1,
-                    vals + [e.v], inits + [ci.text], elemUnify(elem, e.v))
+      tryConstArray(
+        ci.st,
+        envId,
+        items,
+        i + 1,
+        vals + [e.v],
+        inits + [ci.text],
+        elemUnify(elem, e.v)
+      )
     else { st = ci.st, vals = vals, inits = inits, elem = elem, ok = false }
 
 // 数组字面量：全常量走全局 HamArray（ops 表等字面量数组可跨函数捕获），
@@ -263,15 +294,15 @@ evalArrayLit = (st, envId, items) =>
   let { c = tryConstArray(st, envId, items, 0, [], [], "?") } in
   if (c.ok)
     let { g = addGlobalHArray(c.st, c.vals, c.inits) } in
-    { st = g.st,
-      v = harrV(g.name, str(Array.length(items)),
-          if (c.elem == "?") "" else c.elem) }
-  else
-    let { st1 = needRuntime(c.st) } in
-    let { n = emitArrayNew(st1, Array.length(items)) } in
-    let { sp = stEmitVal(n.st, "getelementptr %HamArray, ptr " + n.v + ", i32 0, i32 1") } in
-    let { sl = stEmitVal(sp.st, "load ptr, ptr " + sp.name) } in
-    let { filled = fillLazySlots(sl.st, envId, items, sl.name, 0, "?") } in
-    { st = filled.st,
-      v = harrV(n.v, str(Array.length(items)), if (filled.elem == "?") "" else filled.elem) }
-
+    { st = g.st, v = harrV(g.name, str(Array.length(items)), if (c.elem == "?") "" else c.elem) }
+  else let {
+      st1 = needRuntime(c.st),
+      n = emitArrayNew(st1, Array.length(items)),
+      sp = stEmitVal(n.st, "getelementptr %HamArray, ptr " + n.v + ", i32 0, i32 1"),
+      sl = stEmitVal(sp.st, "load ptr, ptr " + sp.name),
+      filled = fillLazySlots(sl.st, envId, items, sl.name, 0, "?")
+    } in
+    {
+      st = filled.st,
+      v = harrV(n.v, str(Array.length(items)), if (filled.elem == "?") "" else filled.elem)
+    }

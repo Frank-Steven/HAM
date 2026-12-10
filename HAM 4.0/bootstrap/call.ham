@@ -1,34 +1,39 @@
 // ---- 函数调用 ----
 
-anySymbolic = args => Array.fold(args, false, (found, a) =>
-  found || ((a.tag == "opnd") && (a.text[0] == '%')) ||
-  member(a.tag, ["hstr", "harr", "hval"]))
+anySymbolic = args =>
+  Array.fold(
+    args,
+    false,
+    (found, a) =>
+      found || ((a.tag == "opnd") && (a.text[0] == '%')) || member(a.tag, ["hstr", "harr", "hval"])
+  )
 
 // 调用实参转换：strc 必须物化为 HamString（vToOpnd 的裸 @.str 只适用于 printf）；
 // {} 装箱为 %HamValue{0,0}（形参按 hval 绑定，下游动态分派全函数化）
 argsToOpnds <- (st, args, i, acc) =>
   if (i >= Array.length(args)) { st = st, opnds = acc }
-  else
-    let { o = if (args[i].tag == "strc")
-                let { h = strToHPtr(st, args[i]) } in { st = h.st, text = h.text, ty = "ptr" }
-              else if (args[i].tag == "empty")
-                let { b = box(st, args[i]) } in { st = b.st, text = b.text, ty = "%HamValue" }
-              else vToOpnd(st, args[i]) } in
+  else let {
+      o = if (args[i].tag == "strc")
+        let { h = strToHPtr(st, args[i]) } in { st = h.st, text = h.text, ty = "ptr" }
+      else if (args[i].tag == "empty")
+        let { b = box(st, args[i]) } in { st = b.st, text = b.text, ty = "%HamValue" }
+      else vToOpnd(st, args[i])
+    } in
     argsToOpnds(o.st, args, i + 1, acc + [{ text = o.text, ty = o.ty }])
 
 bindParams <- (st, envId, params, vals, i) =>
   if (i >= Array.length(params)) st
-  else
-    let { p = params[i] } in
-    let { st1 = if (Array.length(p.keys) > 0)
-                  envDefine(stEmit(st, "; ERROR: 解构参数不支持编译"), envId, p.name, emptyV)
-                else envDefine(st, envId, p.name, vals[i]) } in
+  else let {
+      p = params[i],
+      st1 = if (Array.length(p.keys) > 0)
+        envDefine(stEmit(st, "; ERROR: 解构参数不支持编译"), envId, p.name, emptyV)
+      else envDefine(st, envId, p.name, vals[i])
+    } in
     bindParams(st1, envId, params, vals, i + 1)
 
 // 解释执行闭包（常量实参，编译期内联；运算仍发射指令，常量折叠交给 LLVM）
 interpretCall = (st, fn, args) =>
-  let { e = envNew(st, fn.env) } in
-  let { st1 = bindParams(e.st, e.id, fn.params, args, 0) } in
+  let { e = envNew(st, fn.env), st1 = bindParams(e.st, e.id, fn.params, args, 0) } in
   evalE(st1, e.id, fn.body)
 
 catNameToTy = name =>
@@ -36,8 +41,7 @@ catNameToTy = name =>
   else if (name == "Float") "double"
   else if (name == "Bool") "i1"
   else if (name == "Char") "i8"
-  else if (name == "String") "ptr"
-  else ""
+  else if (name == "String") "ptr" else ""
 
 // 范畴标注的返回描述符：ptr 范畴给语义 tag，标量范畴给 LLVM 类型字符串
 // （统一 ABI 下 emitFnCall 按描述符从 %HamValue 拆箱）
@@ -46,18 +50,21 @@ catNameToRetDesc = name =>
   else if (name == "Float") "double"
   else if (name == "Bool") "i1"
   else if (name == "Char") "i8"
-  else if (name == "String") "hstr"
-  else ""
+  else if (name == "String") "hstr" else ""
 
 findCompiled = (compiled, cloId, sig) =>
-  Array.fold(compiled, {}, (hit, c) =>
-    if ((c.cloId == cloId) && (c.sig == sig)) c else hit)
+  Array.fold(compiled, {}, (hit, c) => if ((c.cloId == cloId) && (c.sig == sig)) c else hit)
 
 // 形参名不能叫 entry：与函数体首块标签 entry: 冲突（LLVM 值命名空间共享）
 emitFnCall = (st, ent, opnds) =>
-  let { argText = Array.fold(opnds, "", (acc, o) =>
-        if (acc == "") o.ty + " " + o.text else acc + ", " + o.ty + " " + o.text) } in
-  let { r = stEmitVal(st, "call %HamValue @" + ent.name + "(" + argText + ")") } in
+  let {
+    argText = Array.fold(
+      opnds,
+      "",
+      (acc, o) => if (acc == "") o.ty + " " + o.text else acc + ", " + o.ty + " " + o.text
+    ),
+    r = stEmitVal(st, "call %HamValue @" + ent.name + "(" + argText + ")")
+  } in
   // 统一 ABI：所有编译函数返回 %HamValue，按注册表描述符拆箱恢复语义 tag；
   // 递归回边（retDesc 尚为 ""）得 hval，phi 合并时按对侧描述符还原
   unboxDesc(r.st, r.name, ent.retDesc)
@@ -65,8 +72,12 @@ emitFnCall = (st, ent, opnds) =>
 // (ty %name, ...) 形式的形参声明文本
 paramDeclsText <- (params, opnds, i, acc) =>
   if (i >= Array.length(params)) acc
-  else paramDeclsText(params, opnds, i + 1,
-         (if (acc == "") "" else acc + ", ") + opnds[i].ty + " %" + params[i].name)
+  else paramDeclsText(
+      params,
+      opnds,
+      i + 1,
+      (if (acc == "") "" else acc + ", ") + opnds[i].ty + " %" + params[i].name
+    )
 
 // 形参签名：容器携带元素/键表描述符，避免不同形状的 ptr 实参错误复用同一编译条目
 vSig = v =>
@@ -75,24 +86,21 @@ vSig = v =>
   else if (v.tag == "comb") "C" + descText(vElemTy(v))
   else if (v.tag == "opnd") v.ty
   else if (v.tag == "charc") "i8"
-  else if (member(v.tag, ["strc", "hstr"])) "hstr"
-  else v.tag
+  else if (member(v.tag, ["strc", "hstr"])) "hstr" else v.tag
 
 sigOf <- (args, i, acc) =>
-  if (i >= Array.length(args)) acc
-  else sigOf(args, i + 1, acc + vSig(args[i]) + ";")
+  if (i >= Array.length(args)) acc else sigOf(args, i + 1, acc + vSig(args[i]) + ";")
 
 // 闭包编译为 LLVM 函数：先注册再编译函数体，递归调用命中编译中条目即回边。
 // 统一 ABI 下回边与常规调用同形（%HamValue 返回）；retDesc 未出时为 ""，
 // 结果 hval，经 boxed phi 按对侧描述符还原——无需 prov 预发与校验
 compileCall = (st, fn, args) =>
-  let { ao = argsToOpnds(st, args, 0, []) } in
-  let { sig = sigOf(args, 0, "") } in
-  let { hit = findCompiled(ao.st.compiled, fn.id, sig) } in
-  if (hit == {})
-    compileNewFn(ao.st, fn, args, ao.opnds, sig)
-  else
-    emitFnCall(ao.st, hit, ao.opnds)
+  let {
+    ao = argsToOpnds(st, args, 0, []),
+    sig = sigOf(args, 0, ""),
+    hit = findCompiled(ao.st.compiled, fn.id, sig)
+  } in
+  if (hit == {}) compileNewFn(ao.st, fn, args, ao.opnds, sig) else emitFnCall(ao.st, hit, ao.opnds)
 
 // 捕获值是否可安全嵌入编译期（常量文本/编译期组合/全局常量引用）
 capIsCompileTime = v =>
@@ -105,45 +113,66 @@ capIsCompileTime = v =>
 checkRuntimeCaps <- (st, caps, i) =>
   if (i >= Array.length(caps)) st
   else checkRuntimeCaps(
-    if (capIsCompileTime(caps[i].value)) st
-    else stEmit(st, "; ERROR: 普通编译函数暂不支持捕获运行时值（" + caps[i].name + "），请显式传参"),
-    caps, i + 1)
+      if (capIsCompileTime(caps[i].value)) st
+      else stEmit(st, "; ERROR: 普通编译函数暂不支持捕获运行时值（" + caps[i].name + "），请显式传参"),
+      caps,
+      i + 1
+    )
 
 // 预填返回描述符表（第二遍编译用）：pass1 由 phi 合并推导出回边函数的真实
 // 返回描述符，pass2 注册时即有，回边调用点直接正确拆箱
 lookupPre <- (pre, cloId, sig) =>
   if (Array.length(pre) == 0) ""
-  else
-    let { hit = Array.fold(pre, {}, (h, p) =>
-          if ((p.cloId == cloId) && (p.sig == sig)) p else h) } in
+  else let {
+      hit = Array.fold(pre, {}, (h, p) => if ((p.cloId == cloId) && (p.sig == sig)) p else h)
+    } in
     if (hit == {}) "" else hit.retDesc
 
 compileNewFn = (st, fn, args, opnds, sig) =>
-  let { capNames = fvOf(fn.body, paramBound(fn.params), []) } in
-  let { rc = resolveCaps(st, fn.env, capNames, 0, []) } in
-  let { stG = checkRuntimeCaps(rc.st, rc.caps, 0) } in
-  let { fnName = "ham_" + str(stG.fnCounter) } in
-  let { paramTys = Array.map(opnds, o => o.ty) } in
-  let { retKnown = (fn.ret != "") } in
-  let { regDesc = if (retKnown) catNameToRetDesc(fn.ret)
-                  else lookupPre(st.preDesc, fn.id, sig) } in
-  let { st1 = stG <| { fnCounter = stG.fnCounter + 1,
-                      compiled = stG.compiled + [{ cloId = fn.id, sig = sig, name = fnName,
-                                                  retTy = "%HamValue", paramTys = paramTys,
-                                                  retKnown = retKnown,
-                                                  retDesc = regDesc }] } } in
+  let {
+    capNames = fvOf(fn.body, paramBound(fn.params), []),
+    rc = resolveCaps(st, fn.env, capNames, 0, []),
+    stG = checkRuntimeCaps(rc.st, rc.caps, 0),
+    fnName = "ham_" + str(stG.fnCounter),
+    paramTys = Array.map(opnds, o => o.ty),
+    retKnown = (fn.ret != ""),
+    regDesc = if (retKnown) catNameToRetDesc(fn.ret) else lookupPre(st.preDesc, fn.id, sig),
+    st1 = stG <|
+    {
+      fnCounter = stG.fnCounter + 1,
+      compiled = stG.compiled +
+      [
+        {
+          cloId = fn.id,
+          sig = sig,
+          name = fnName,
+          retTy = "%HamValue",
+          paramTys = paramTys,
+          retKnown = retKnown,
+          retDesc = regDesc
+        }
+      ]
+    }
+  } in
   // 新函数上下文：out/counter/label 独立，编译完恢复父上下文
-  let { st2 = st1 <| { out = [], outP = [], counter = 0, curLabel = "entry" } } in
-  let { e = envNew(st2, fn.env) } in
-  let { st3 = bindFnParams(e.st, e.id, fn.params, args, opnds, 0) } in
-  let { bodyR = evalE(st3, e.id, fn.body) } in
-  let { fin = finishFn(bodyR.st, fn.id, sig, bodyR.v, retKnown, regDesc) } in
-  let { paramDecls = paramDeclsText(fn.params, opnds, 0, "") } in
-  let { fnText = "define %HamValue @" + fnName + "(" + paramDecls + ") {\nentry:\n" +
-                  harvest(fin.st.out, fin.st.outP) + "}\n\n" } in
-  let { st8 = fin.st <| { out = st1.out, outP = st1.outP, counter = st1.counter,
-                          curLabel = st1.curLabel,
-                          funcs = fin.st.funcs + [fnText] } } in
+  let {
+    st2 = st1 <| { out = [], outP = [], counter = 0, curLabel = "entry" },
+    e = envNew(st2, fn.env),
+    st3 = bindFnParams(e.st, e.id, fn.params, args, opnds, 0),
+    bodyR = evalE(st3, e.id, fn.body),
+    fin = finishFn(bodyR.st, fn.id, sig, bodyR.v, retKnown, regDesc),
+    paramDecls = paramDeclsText(fn.params, opnds, 0, ""),
+    fnText = "define %HamValue @" + fnName + "(" + paramDecls + ") {\nentry:\n" +
+    harvest(fin.st.out, fin.st.outP) + "}\n\n",
+    st8 = fin.st <|
+    {
+      out = st1.out,
+      outP = st1.outP,
+      counter = st1.counter,
+      curLabel = st1.curLabel,
+      funcs = fin.st.funcs + [fnText]
+    }
+  } in
   emitFnCall(st8, findCompiled(st8.compiled, fn.id, sig), opnds)
 
 // 值层扩展 <|：函数连成链（0x00 §0x04 多分支函数）；组合按键合并（combSet 原位替换，
@@ -153,28 +182,34 @@ overrideV = (st, lv, rv) =>
   if ((lv.tag == "clos") && (rv.tag == "clos")) { st = st, v = fchainV([lv, rv]) }
   else if ((lv.tag == "fchain") && (rv.tag == "clos")) { st = st, v = fchainV(lv.branches + [rv]) }
   else if ((lv.tag == "clos") && (rv.tag == "fchain")) { st = st, v = fchainV([lv] + rv.branches) }
-  else if ((lv.tag == "fchain") && (rv.tag == "fchain")) { st = st, v = fchainV(lv.branches + rv.branches) }
+  else if ((lv.tag == "fchain") && (rv.tag == "fchain"))
+    { st = st, v = fchainV(lv.branches + rv.branches) }
   else if (rv.tag == "empty") { st = st, v = lv }
   else if (lv.tag == "empty") { st = st, v = rv }
   else if ((lv.tag == "comb") && (rv.tag == "comb"))
-    { st = st,
-      v = combV(Array.fold(rv.items, lv.items,
-                (acc, it) => combSet(acc, it.key, it.value))) }
+    {
+      st = st,
+      v = combV(Array.fold(rv.items, lv.items, (acc, it) => combSet(acc, it.key, it.value)))
+    }
   else if (member(lv.tag, ["comb", "hcomb"]) && member(rv.tag, ["comb", "hcomb"]))
     emitCombOverride(st, lv, rv)
   else if ((lv.tag == "hval") || (rv.tag == "hval"))
     // 动态覆写：任一侧形状未知，运行时按键表合并（rhs 覆写 lhs）
-    let { st1 = needRuntime(st) } in
-    let { bl = box(st1, lv) } in
-    let { br2 = box(bl.st, rv) } in
-    let { f = rtLookup(br2.st, "rtCombOverride") } in
+    let {
+      st1 = needRuntime(st),
+      bl = box(st1, lv),
+      br2 = box(bl.st, rv),
+      f = rtLookup(br2.st, "rtCombOverride")
+    } in
     if (f.ok) rtCallBoxed(f.st, f.v, [bl, br2])
-    else
-      let { ro = stEmitVal(f.st, "call %HamValue @ham_comb_override(%HamValue " + bl.text +
-                            ", %HamValue " + br2.text + ")") } in
+    else let {
+        ro = stEmitVal(
+          f.st,
+          "call %HamValue @ham_comb_override(%HamValue " + bl.text + ", %HamValue " + br2.text + ")"
+        )
+      } in
       { st = ro.st, v = hvalV(ro.name) }
-  else if (member(lv.tag, ["opnd", "charc", "strc", "hstr", "harr", "cat"]) &&
-           member(rv.tag, ["opnd", "charc", "strc", "hstr", "harr", "cat"]))
+  else if (member(lv.tag, ["opnd", "charc", "strc", "hstr", "harr", "cat"]) && member(rv.tag, ["opnd", "charc", "strc", "hstr", "harr", "cat"]))
     { st = st, v = rv }
   else { st = stEmit(st, "; ERROR: seed 不支持该组合的 <| 多面值"), v = emptyV }
 
@@ -184,17 +219,13 @@ vDescOf = v =>
   else if (v.tag == "hcomb") { t = "hcomb", keys = v.keys, tys = v.tys }
   else if (v.tag == "hstr") "hstr"
   else if (v.tag == "comb") vElemTy(v)
-  else if (v.tag == "opnd") v.ty
-  else ""
+  else if (v.tag == "opnd") v.ty else ""
 
 // 按描述符从 SSA 名恢复值语义 tag
 descToV = (name, ty, d) =>
-  if (isDescComb(d))
-    (if (d.t == "harr") harrV(name, "", d.elem)
-     else hcombV(name, d.keys, d.tys))
+  if (isDescComb(d)) (if (d.t == "harr") harrV(name, "", d.elem) else hcombV(name, d.keys, d.tys))
   else if (d == "hstr") hstrV(name)
-  else if (d == "") (if (ty == "ptr") hvalV(name) else opndV(name, ty))
-  else opndV(name, ty)
+  else if (d == "")(if (ty == "ptr") hvalV(name) else opndV(name, ty)) else opndV(name, ty)
 
 // 返回值完整描述符（emitFnCall 按描述符拆箱用）：
 // hcomb/harr 保留键表/元素描述符；hstr 为字符串；comb 取 vElemTy；标量给 LLVM 类型
@@ -204,70 +235,84 @@ retDescOf = v =>
   else if (v.tag == "hstr") "hstr"
   else if (v.tag == "comb") vElemTy(v)
   else if (v.tag == "opnd") v.ty
-  else if (v.tag == "charc") "i8"
-  else ""
+  else if (v.tag == "charc") "i8" else ""
 
 // 形参绑定为 SSA 占位符（%pN 编号参数名）；strc/hstr/harr/comb 实参保留语义 tag：
 // strc 实参按 HamString 绑定（参数声明为 ptr），否则 acc + src[i] 之类的
 // 字符串拼接会落入数值运算；charc 按 i8 绑定；hval 保持 boxed（extractvalue 用）
 bindFnParams <- (st, envId, params, args, opnds, i) =>
   if (i >= Array.length(params)) st
-  else
-    let { p = params[i] } in
-    let { v = if (args[i].tag == "hstr") hstrV("%" + p.name)
-              else if (args[i].tag == "strc") hstrV("%" + p.name)
-              else if (args[i].tag == "charc") opndV("%" + p.name, "i8")
-              else if (args[i].tag == "harr") harrV("%" + p.name, "", args[i].elem)
-              else if (args[i].tag == "comb")
-                hcombV("%" + p.name,
-                       Array.map(args[i].items, it => it.key),
-                       Array.map(args[i].items, it => vElemTy(it.value)))
-              else if (args[i].tag == "hcomb")
-                hcombV("%" + p.name, args[i].keys, args[i].tys)
-              else if (args[i].tag == "hval") hvalV("%" + p.name)
-              else if (args[i].tag == "empty") hvalV("%" + p.name)
-              else opndV("%" + p.name, opnds[i].ty) } in
-    let { st1 = envDefine(st, envId, p.name, v) } in
+  else let {
+      p = params[i],
+      v = if (args[i].tag == "hstr") hstrV("%" + p.name)
+      else if (args[i].tag == "strc") hstrV("%" + p.name)
+      else if (args[i].tag == "charc") opndV("%" + p.name, "i8")
+      else if (args[i].tag == "harr") harrV("%" + p.name, "", args[i].elem)
+      else if (args[i].tag == "comb")
+        hcombV(
+          "%" + p.name,
+          Array.map(args[i].items, it => it.key),
+          Array.map(args[i].items, it => vElemTy(it.value))
+        )
+      else if (args[i].tag == "hcomb") hcombV("%" + p.name, args[i].keys, args[i].tys)
+      else if (args[i].tag == "hval") hvalV("%" + p.name)
+      else if (args[i].tag == "empty") hvalV("%" + p.name) else opndV("%" + p.name, opnds[i].ty),
+      st1 = envDefine(st, envId, p.name, v)
+    } in
     bindFnParams(st1, envId, params, args, opnds, i + 1)
 
 // 收尾：装箱 ret（统一 ABI）+ 回填注册表返回描述符（未标注按函数体推断，
 // 已标注保留标注描述符）；标注与函数体描述符不一致且可判定时报错
 finishFn = (st, cloId, sig, res, retKnown, annDesc) =>
-  let { bx = box(st, res) } in
-  let { stR = stEmit(bx.st, "ret %HamValue " + bx.text) } in
-  let { bodyDesc = retDescOf(res) } in
-  let { rd = if (retKnown) annDesc else bodyDesc } in
-  let { stC = if (retKnown && (bodyDesc != "") && (annDesc != "") &&
-                  (!descEq(bodyDesc, annDesc)))
-                stEmit(stR, "; ERROR: 函数体类型与 -> 返回值标注不符")
-              else stR } in
+  let {
+    bx = box(st, res),
+    stR = stEmit(bx.st, "ret %HamValue " + bx.text),
+    bodyDesc = retDescOf(res),
+    rd = if (retKnown) annDesc else bodyDesc,
+    stC = if (retKnown && (bodyDesc != "") && (annDesc != "") && (! descEq(bodyDesc, annDesc)))
+      stEmit(stR, "; ERROR: 函数体类型与 -> 返回值标注不符")
+    else stR
+  } in
   // 注意：字面量顺序绑定，retDesc 的判定必须在字面量外完成——
   // 否则 retKnown 会被字面量自己的绑定遮蔽
-  let { stU = stC <| { compiled = Array.map(stC.compiled, c =>
-            if ((c.cloId == cloId) && (c.sig == sig))
-              { cloId = c.cloId, sig = c.sig, name = c.name, retTy = "%HamValue",
-                paramTys = c.paramTys, retKnown = true,
-                retDesc = rd }
-            else c) } } in
+  let {
+    stU = stC <|
+    {
+      compiled = Array.map(
+        stC.compiled,
+        c =>
+          if ((c.cloId == cloId) && (c.sig == sig))
+            {
+              cloId = c.cloId,
+              sig = c.sig,
+              name = c.name,
+              retTy = "%HamValue",
+              paramTys = c.paramTys,
+              retKnown = true,
+              retDesc = rd
+            }
+          else c
+      )
+    }
+  } in
   { st = stU, retTy = "%HamValue" }
 
 // ---- 自由变量分析（闭包捕获，编译期 AST 遍历）----
 
 fvIdent = (name, bound, acc) =>
   if (member(name, bound)) acc
-  else if (member(name, acc)) acc
-  else acc + [name]
+  else if (member(name, acc)) acc else acc + [name]
 
 fvList <- (nodes, bound, i, acc) =>
-  if (i >= Array.length(nodes)) acc
-  else fvList(nodes, bound, i + 1, fvOf(nodes[i], bound, acc))
+  if (i >= Array.length(nodes)) acc else fvList(nodes, bound, i + 1, fvOf(nodes[i], bound, acc))
 
 // 组合字面量：键按顺序绑定，后面的值可见前面的键（<- 可见自身）
 fvCombBinds <- (binds, bound, i, acc) =>
   if (i >= Array.length(binds)) acc
-  else
-    let { visB = if (binds[i].rec) bound + [binds[i].key] else bound } in
-    let { acc1 = fvOf(binds[i].value, visB, acc) } in
+  else let {
+      visB = if (binds[i].rec) bound + [binds[i].key] else bound,
+      acc1 = fvOf(binds[i].value, visB, acc)
+    } in
     fvCombBinds(binds, bound + [binds[i].key], i + 1, acc1)
 
 combBindKeys = binds => Array.map(binds, b => b.key)
@@ -283,20 +328,20 @@ fvOf = (node, bound, acc) =>
   else if (node.kind == "let")
     fvOf(node.body, bound + combBindKeys(node.comb.binds), fvOf(node.comb, bound, acc))
   else if (node.kind == "binary")
-    (if (node.op == "where")
-       let { rk = if (node.rhs.kind == "comb") combBindKeys(node.rhs.binds) else [] } in
-       fvOf(node.lhs, bound + rk, fvOf(node.rhs, bound, acc))
-     else fvOf(node.rhs, bound, fvOf(node.lhs, bound, acc)))
+    (
+      if (node.op == "where")
+        let { rk = if (node.rhs.kind == "comb") combBindKeys(node.rhs.binds) else[] } in
+        fvOf(node.lhs, bound + rk, fvOf(node.rhs, bound, acc))
+      else fvOf(node.rhs, bound, fvOf(node.lhs, bound, acc))
+    )
   else if (node.kind == "unary") fvOf(node.operand, bound, acc)
-  else if (node.kind == "if")
-    fvOf(node.els, bound, fvOf(node.then, bound, fvOf(node.cond, bound, acc)))
+  else if (node.kind == "if") fvOf(node.els, bound, fvOf(node.then, bound, fvOf(node.cond, bound, acc)))
   else if (node.kind == "project") fvOf(node.obj, bound, acc)
   else if (node.kind == "index") fvOf(node.idx, bound, fvOf(node.obj, bound, acc))
   else if (node.kind == "array") fvList(node.items, bound, 0, acc)
   else if (node.kind == "spread") fvOf(node.value, bound, acc)
   else if (node.kind == "struct") fvList(node.items, bound, 0, acc)
-  else if (node.kind == "enum") fvList(node.items, bound, 0, acc)
-  else acc
+  else if (node.kind == "enum") fvList(node.items, bound, 0, acc) else acc
 
 // ---- 闭包的 boxed 编译（Array.map/filter/fold 高阶内建）----
 // 约定：%HamValue @ham_N(ptr %env, %HamValue %p0 [, %HamValue %p1])
@@ -315,34 +360,41 @@ capIsSafe = v =>
 // - 无运行时数据的值（native/clos/常量组合）经编译期环境链全局可达，不捕获
 resolveCaps <- (st, envId, names, i, acc) =>
   if (i >= Array.length(names)) { st = st, caps = acc }
-  else
-    let { v = envLookup(st, envId, names[i]) } in
-    (if (v == {})
-       let { idx = lastDeclIdx(st.lazy, names[i], 0, 0 - 1) } in
-       if (idx < 0) resolveCaps(st, envId, names, i + 1, acc)
-       else
-         let { r = lookupLazy(st, names[i]) } in
-         if (capIsSafe(r.v)) resolveCaps(r.st, envId, names, i + 1, acc)
-         else resolveCaps(r.st, envId, names, i + 1, acc + [{ name = names[i], value = r.v }])
-     else if (capIsSafe(v)) resolveCaps(st, envId, names, i + 1, acc)
-     else resolveCaps(st, envId, names, i + 1, acc + [{ name = names[i], value = v }]))
+  else let { v = envLookup(st, envId, names[i]) } in
+    (
+      if (v == {})
+        let { idx = lastDeclIdx(st.lazy, names[i], 0, 0 - 1) } in
+        if (idx < 0) resolveCaps(st, envId, names, i + 1, acc)
+        else let { r = lookupLazy(st, names[i]) } in
+          if (capIsSafe(r.v)) resolveCaps(r.st, envId, names, i + 1, acc)
+          else resolveCaps(r.st, envId, names, i + 1, acc + [{ name = names[i], value = r.v }])
+      else if (capIsSafe(v)) resolveCaps(st, envId, names, i + 1, acc)
+      else resolveCaps(st, envId, names, i + 1, acc + [{ name = names[i], value = v }])
+    )
 
 // 从 %env 逐槽位拆出捕获并绑定（comb 捕获恢复键表语义）
 bindCaps <- (st, envId, caps, slots, i) =>
   if (i >= Array.length(caps)) st
-  else
-    let { c = caps[i] } in
-    let { se = stEmitVal(st, "getelementptr %HamValue, ptr " + slots + ", i64 " + str(i)) } in
-    let { hv = stEmitVal(se.st, "load %HamValue, ptr " + se.name) } in
-    let { b = if (c.value.tag == "comb")
-                let { p = stEmitVal(hv.st, "extractvalue %HamValue " + hv.name + ", 1") } in
-                let { s = stEmitVal(p.st, "inttoptr i64 " + p.name + " to ptr") } in
-                { st = s.st,
-                  v = hcombV(s.name,
-                             Array.map(c.value.items, it => it.key),
-                             Array.map(c.value.items, it => vElemTy(it.value))) }
-              else if (vElemTy(c.value) == "") { st = hv.st, v = hvalV(hv.name) }
-              else unboxDesc(hv.st, hv.name, vElemTy(c.value)) } in
+  else let {
+      c = caps[i],
+      se = stEmitVal(st, "getelementptr %HamValue, ptr " + slots + ", i64 " + str(i)),
+      hv = stEmitVal(se.st, "load %HamValue, ptr " + se.name),
+      b = if (c.value.tag == "comb")
+        let {
+          p = stEmitVal(hv.st, "extractvalue %HamValue " + hv.name + ", 1"),
+          s = stEmitVal(p.st, "inttoptr i64 " + p.name + " to ptr")
+        } in
+        {
+          st = s.st,
+          v = hcombV(
+            s.name,
+            Array.map(c.value.items, it => it.key),
+            Array.map(c.value.items, it => vElemTy(it.value))
+          )
+        }
+      else if (vElemTy(c.value) == "") { st = hv.st, v = hvalV(hv.name) }
+      else unboxDesc(hv.st, hv.name, vElemTy(c.value))
+    } in
     bindCaps(envDefine(b.st, envId, c.name, b.v), envId, caps, slots, i + 1)
 
 // boxed 形参：一律保持 hval——全函数语义下任何动态运算都可能在运行时产出 {}，
@@ -350,9 +402,15 @@ bindCaps <- (st, envId, caps, slots, i) =>
 // 标量/容器操作经 fat-runtime 动态分派保证 {} 正确传播
 bindBoxedParams <- (st, envId, params, conv, elemTy, accTy, i) =>
   if (i >= Array.length(params)) st
-  else
-    bindBoxedParams(envDefine(st, envId, params[i].name, hvalV("%p" + str(i))), envId,
-                    params, conv, elemTy, accTy, i + 1)
+  else bindBoxedParams(
+      envDefine(st, envId, params[i].name, hvalV("%p" + str(i))),
+      envId,
+      params,
+      conv,
+      elemTy,
+      accTy,
+      i + 1
+    )
 
 // fold 累加器一致性检查（lint 级）：任一侧描述符未知（""）即放行——
 // 统一 %HamValue ABI 下运行时装箱兜底，未知不代表不一致
@@ -360,149 +418,199 @@ checkFoldTy = (st, v, accTy) =>
   if (accTy == "") st
   else if (vElemTy(v) == "") st
   else if (descEq(vElemTy(v), accTy)) st
-  else stEmit(st, "; ERROR: fold 累加器类型不一致（" + descText(accTy) + " 与 " +
-                  descText(vElemTy(v)) + "）")
+  else stEmit(st, "; ERROR: fold 累加器类型不一致（" + descText(accTy) + " 与 " + descText(vElemTy(v)) + "）")
 
 compileClosureFn = (st, fn, conv, elemTy, accTy) =>
-  let { sig = "B:" + conv + ":" + descText(elemTy) + ":" + descText(accTy) } in
-  let { capNames = fvOf(fn.body, paramBound(fn.params), []) } in
-  let { rc = resolveCaps(st, fn.env, capNames, 0, []) } in
-  let { hit = findCompiled(rc.st.compiled, fn.id, sig) } in
+  let {
+    sig = "B:" + conv + ":" + descText(elemTy) + ":" + descText(accTy),
+    capNames = fvOf(fn.body, paramBound(fn.params), []),
+    rc = resolveCaps(st, fn.env, capNames, 0, []),
+    hit = findCompiled(rc.st.compiled, fn.id, sig)
+  } in
   if (hit == {}) compileClosureNew(rc.st, fn, conv, sig, rc, elemTy, accTy)
   else { st = rc.st, name = hit.name, caps = rc.caps, elemOut = hit.elemOut }
 
 compileClosureNew = (st, fn, conv, sig, rc, elemTy, accTy) =>
-  let { fnName = "ham_" + str(st.fnCounter) } in
-  let { st1 = st <| { fnCounter = st.fnCounter + 1,
-                      compiled = st.compiled + [{ cloId = fn.id, sig = sig,
-                        name = fnName, retTy = "%HamValue", paramTys = [],
-                        retKnown = true, elemOut = "" }] } } in
-  let { st2 = st1 <| { out = [], outP = [], counter = 0, curLabel = "entry" } } in
-  let { e = envNew(st2, fn.env) } in
-  let { sp = stEmitVal(e.st, "getelementptr %HamArray, ptr %env, i32 0, i32 1") } in
-  let { sl = stEmitVal(sp.st, "load ptr, ptr " + sp.name) } in
-  let { stB = bindCaps(sl.st, e.id, rc.caps, sl.name, 0) } in
-  let { stP = bindBoxedParams(stB, e.id, fn.params, conv, elemTy, accTy, 0) } in
-  let { bodyR = evalE(stP, e.id, fn.body) } in
-  let { stV = if (conv == "fold") checkFoldTy(bodyR.st, bodyR.v, accTy) else bodyR.st } in
-  let { bx = box(stV, bodyR.v) } in
-  let { stR = stEmit(bx.st, "ret %HamValue " + bx.text) } in
+  let {
+    fnName = "ham_" + str(st.fnCounter),
+    st1 = st <|
+    {
+      fnCounter = st.fnCounter + 1,
+      compiled = st.compiled +
+      [
+        {
+          cloId = fn.id,
+          sig = sig,
+          name = fnName,
+          retTy = "%HamValue",
+          paramTys = [],
+          retKnown = true,
+          elemOut = ""
+        }
+      ]
+    },
+    st2 = st1 <| { out = [], outP = [], counter = 0, curLabel = "entry" },
+    e = envNew(st2, fn.env),
+    sp = stEmitVal(e.st, "getelementptr %HamArray, ptr %env, i32 0, i32 1"),
+    sl = stEmitVal(sp.st, "load ptr, ptr " + sp.name),
+    stB = bindCaps(sl.st, e.id, rc.caps, sl.name, 0),
+    stP = bindBoxedParams(stB, e.id, fn.params, conv, elemTy, accTy, 0),
+    bodyR = evalE(stP, e.id, fn.body),
+    stV = if (conv == "fold") checkFoldTy(bodyR.st, bodyR.v, accTy) else bodyR.st,
+    bx = box(stV, bodyR.v),
+    stR = stEmit(bx.st, "ret %HamValue " + bx.text)
+  } in
   // 回填 elemOut（map 结果元素类型推断）
-  let { stU = stR <| { compiled = Array.map(stR.compiled, c =>
-        if ((c.cloId == fn.id) && (c.sig == sig))
-          { cloId = c.cloId, sig = c.sig, name = c.name, retTy = c.retTy,
-            paramTys = c.paramTys, retKnown = c.retKnown, elemOut = vElemTy(bodyR.v) }
-        else c) } } in
-  let { argText = if (conv == "fold") "ptr %env, %HamValue %p0, %HamValue %p1"
-                  else if (conv == "thunk") "ptr %env"
-                  else "ptr %env, %HamValue %p0" } in
-  let { fnText = "define %HamValue @" + fnName + "(" + argText + ") {\nentry:\n" +
-                 harvest(stU.out, stU.outP) + "}\n\n" } in
-  let { st8 = stU <| { out = st1.out, outP = st1.outP, counter = st1.counter,
-                       curLabel = st1.curLabel,
-                       funcs = stU.funcs + [fnText] } } in
+  let {
+    stU = stR <|
+    {
+      compiled = Array.map(
+        stR.compiled,
+        c =>
+          if ((c.cloId == fn.id) && (c.sig == sig))
+            {
+              cloId = c.cloId,
+              sig = c.sig,
+              name = c.name,
+              retTy = c.retTy,
+              paramTys = c.paramTys,
+              retKnown = c.retKnown,
+              elemOut = vElemTy(bodyR.v)
+            }
+          else c
+      )
+    },
+    argText = if (conv == "fold") "ptr %env, %HamValue %p0, %HamValue %p1"
+    else if (conv == "thunk") "ptr %env" else "ptr %env, %HamValue %p0",
+    fnText = "define %HamValue @" + fnName + "(" + argText + ") {\nentry:\n" +
+    harvest(stU.out, stU.outP) + "}\n\n",
+    st8 = stU <|
+    {
+      out = st1.out,
+      outP = st1.outP,
+      counter = st1.counter,
+      curLabel = st1.curLabel,
+      funcs = stU.funcs + [fnText]
+    }
+  } in
   { st = st8, name = fnName, caps = rc.caps, elemOut = vElemTy(bodyR.v) }
 
 // 调用点物化闭包：捕获值装箱进 HamArray，组 HamClosure
 buildClosure = (st, fnName, caps) =>
-  let { st1 = needRuntime(st) } in
-  let { n = emitArrayNew(st1, Array.length(caps)) } in
-  let { sp = stEmitVal(n.st, "getelementptr %HamArray, ptr " + n.v + ", i32 0, i32 1") } in
-  let { sl = stEmitVal(sp.st, "load ptr, ptr " + sp.name) } in
-  let { vals = Array.map(caps, c => c.value) } in
-  let { filled = fillSlots(sl.st, vals, sl.name, 0, "?") } in
-  let { f = rtLookup(filled.st, "rtClosureNew") } in
-  let { clo = if (f.ok)
-        let { bf = boxLit(f.st, 1, "ptrtoint (ptr @" + fnName + " to i64)") } in
-        let { be = boxPtr(bf.st, n.v, 1) } in
-        rtCallUnboxPtr(be.st, f.v, [bf, be])
-      else
-        let { c = stEmitVal(f.st, "call ptr @ham_closure_new(ptr @" + fnName + ", ptr " + n.v + ")") } in
-        { st = c.st, v = c.name } } in
+  let {
+    st1 = needRuntime(st),
+    n = emitArrayNew(st1, Array.length(caps)),
+    sp = stEmitVal(n.st, "getelementptr %HamArray, ptr " + n.v + ", i32 0, i32 1"),
+    sl = stEmitVal(sp.st, "load ptr, ptr " + sp.name),
+    vals = Array.map(caps, c => c.value),
+    filled = fillSlots(sl.st, vals, sl.name, 0, "?"),
+    f = rtLookup(filled.st, "rtClosureNew"),
+    clo = if (f.ok)
+      let {
+        bf = boxLit(f.st, 1, "ptrtoint (ptr @" + fnName + " to i64)"),
+        be = boxPtr(bf.st, n.v, 1)
+      } in
+      rtCallUnboxPtr(be.st, f.v, [bf, be])
+    else let {
+        c = stEmitVal(f.st, "call ptr @ham_closure_new(ptr @" + fnName + ", ptr " + n.v + ")")
+      } in
+      { st = c.st, v = c.name }
+  } in
   { st = clo.st, text = clo.v }
 
 arrHOF = (st, args, conv) =>
-  if ((args[0].tag == "hval") && (args[Array.length(args) - 1].tag == "clos") &&
-      (if (conv == "fold") Array.length(args) == 3 else Array.length(args) == 2))
+  if ((args[0].tag == "hval") && (args[Array.length(args) - 1].tag == "clos") && (if (conv == "fold") Array.length(args) == 3 else Array.length(args) == 2))
     // 动态分派：数组为装箱未知形状，运行时经 ham_force 拆出后逐元素调用
-    let { fn = args[Array.length(args) - 1] } in
-    let { accTy = if (conv == "fold") vElemTy(args[1]) else "" } in
-    let { cc = compileClosureFn(needRuntime(st), fn, conv, "", accTy) } in
-    let { cl = buildClosure(cc.st, cc.name, cc.caps) } in
-    let { ba = box(cl.st, args[0]) } in
-    let { bc = boxPtr(ba.st, cl.text, 8) } in
-    (if (conv == "map")
-       let { f = rtLookup(bc.st, "rtDynMap") } in
-       if (f.ok)
-         let { q = rtCallUnboxPtr(f.st, f.v, [ba, bc]) } in
-         { st = q.st, v = harrV(q.v, "", cc.elemOut) }
-       else
-         let { r = stEmitVal(f.st, "call ptr @ham_dyn_map(%HamValue " + ba.text + ", ptr " + cl.text + ")") } in
-         { st = r.st, v = harrV(r.name, "", cc.elemOut) }
-     else if (conv == "filter")
-       let { f = rtLookup(bc.st, "rtDynFilter") } in
-       if (f.ok)
-         let { q = rtCallUnboxPtr(f.st, f.v, [ba, bc]) } in
-         { st = q.st, v = harrV(q.v, "", "") }
-       else
-         let { r = stEmitVal(f.st, "call ptr @ham_dyn_filter(%HamValue " + ba.text + ", ptr " + cl.text + ")") } in
-         { st = r.st, v = harrV(r.name, "", "") }
-     else
-       let { ib = box(bc.st, args[1]) } in
-       let { f = rtLookup(ib.st, "rtDynFold") } in
-       if (f.ok)
-         rtCallBoxed(f.st, f.v, [ba, ib, bc])
-       else
-         let { r = stEmitVal(f.st, "call %HamValue @ham_dyn_fold(%HamValue " + ba.text +
-               ", %HamValue " + ib.text + ", ptr " + cl.text + ")") } in
-         // fold 结果保持装箱：运行时可因定义域外元素归约为 {}，按 accTy 拆箱会撒谎
-         { st = r.st, v = hvalV(r.name) })
+    let {
+      fn = args[Array.length(args) - 1],
+      accTy = if (conv == "fold") vElemTy(args[1]) else "",
+      cc = compileClosureFn(needRuntime(st), fn, conv, "", accTy),
+      cl = buildClosure(cc.st, cc.name, cc.caps),
+      ba = box(cl.st, args[0]),
+      bc = boxPtr(ba.st, cl.text, 8)
+    } in
+    (
+      if (conv == "map")
+        let { f = rtLookup(bc.st, "rtDynMap") } in
+        if (f.ok)
+          let { q = rtCallUnboxPtr(f.st, f.v, [ba, bc]) } in
+          { st = q.st, v = harrV(q.v, "", cc.elemOut) }
+        else let {
+            r = stEmitVal(
+              f.st,
+              "call ptr @ham_dyn_map(%HamValue " + ba.text + ", ptr " + cl.text + ")"
+            )
+          } in
+          { st = r.st, v = harrV(r.name, "", cc.elemOut) }
+      else if (conv == "filter")
+        let { f = rtLookup(bc.st, "rtDynFilter") } in
+        if (f.ok)
+          let { q = rtCallUnboxPtr(f.st, f.v, [ba, bc]) } in { st = q.st, v = harrV(q.v, "", "") }
+        else let {
+            r = stEmitVal(
+              f.st,
+              "call ptr @ham_dyn_filter(%HamValue " + ba.text + ", ptr " + cl.text + ")"
+            )
+          } in
+          { st = r.st, v = harrV(r.name, "", "") }
+      else let { ib = box(bc.st, args[1]), f = rtLookup(ib.st, "rtDynFold") } in
+        if (f.ok) rtCallBoxed(f.st, f.v, [ba, ib, bc])
+        else let {
+            r = stEmitVal(
+              f.st,
+              "call %HamValue @ham_dyn_fold(%HamValue " + ba.text + ", %HamValue " + ib.text +
+              ", ptr " + cl.text + ")"
+            )
+          } in
+          // fold 结果保持装箱：运行时可因定义域外元素归约为 {}，按 accTy 拆箱会撒谎
+          { st = r.st, v = hvalV(r.name) }
+    )
   else if ((args[0].tag != "harr") || (args[Array.length(args) - 1].tag != "clos"))
     // eval 全函数语义：Array.map/filter/fold 作用于非数组得 {}
     { st = st, v = emptyV }
-  else if (((conv == "fold") && (Array.length(args) != 3)) ||
-           ((conv != "fold") && (Array.length(args) != 2)))
+  else if (((conv == "fold") && (Array.length(args) != 3)) || ((conv != "fold") && (Array.length(args) != 2)))
     { st = stEmit(st, "; ERROR: Array." + conv + " 实参数量不对"), v = emptyV }
-  else
-    let { fn = args[Array.length(args) - 1] } in
-    let { wantP = if (conv == "fold") 2 else 1 } in
-    (if (Array.length(fn.params) != wantP)
-       { st = stEmit(st, "; ERROR: Array." + conv + " 函数参数数量不匹配"), v = emptyV }
-     else
-       let { accTy = if (conv == "fold") vElemTy(args[1]) else "" } in
-       let { cc = compileClosureFn(st, fn, conv, args[0].elem, accTy) } in
-       let { cl = buildClosure(cc.st, cc.name, cc.caps) } in
-       finishHOF(cl.st, args[0], args, conv, cl.text, cc.elemOut, accTy))
+  else let { fn = args[Array.length(args) - 1], wantP = if (conv == "fold") 2 else 1 } in
+    (
+      if (Array.length(fn.params) != wantP)
+        { st = stEmit(st, "; ERROR: Array." + conv + " 函数参数数量不匹配"), v = emptyV }
+      else let {
+          accTy = if (conv == "fold") vElemTy(args[1]) else "",
+          cc = compileClosureFn(st, fn, conv, args[0].elem, accTy),
+          cl = buildClosure(cc.st, cc.name, cc.caps)
+        } in
+        finishHOF(cl.st, args[0], args, conv, cl.text, cc.elemOut, accTy)
+    )
 
 finishHOF = (st, arr, args, conv, clo, elemOut, accTy) =>
   let { bc = boxPtr(st, clo, 8) } in
   if (conv == "map")
     let { f = rtLookup(bc.st, "rtArrayMap") } in
     if (f.ok)
-      let { ba = boxPtr(f.st, arr.ptr, 6) } in
-      let { q = rtCallUnboxPtr(ba.st, f.v, [ba, bc]) } in
+      let { ba = boxPtr(f.st, arr.ptr, 6), q = rtCallUnboxPtr(ba.st, f.v, [ba, bc]) } in
       { st = q.st, v = harrV(q.v, "", elemOut) }
-    else
-      let { r = stEmitVal(f.st, "call ptr @ham_array_map(ptr " + arr.ptr + ", ptr " + clo + ")") } in
+    else let {
+        r = stEmitVal(f.st, "call ptr @ham_array_map(ptr " + arr.ptr + ", ptr " + clo + ")")
+      } in
       { st = r.st, v = harrV(r.name, "", elemOut) }
   else if (conv == "filter")
     let { f = rtLookup(bc.st, "rtArrayFilter") } in
     if (f.ok)
-      let { ba = boxPtr(f.st, arr.ptr, 6) } in
-      let { q = rtCallUnboxPtr(ba.st, f.v, [ba, bc]) } in
+      let { ba = boxPtr(f.st, arr.ptr, 6), q = rtCallUnboxPtr(ba.st, f.v, [ba, bc]) } in
       { st = q.st, v = harrV(q.v, "", arr.elem) }
-    else
-      let { r = stEmitVal(f.st, "call ptr @ham_array_filter(ptr " + arr.ptr + ", ptr " + clo + ")") } in
+    else let {
+        r = stEmitVal(f.st, "call ptr @ham_array_filter(ptr " + arr.ptr + ", ptr " + clo + ")")
+      } in
       { st = r.st, v = harrV(r.name, "", arr.elem) }
-  else
-    let { ib = box(bc.st, args[1]) } in
-    let { f = rtLookup(ib.st, "rtArrayFold") } in
-    if (f.ok)
-      let { ba = boxPtr(f.st, arr.ptr, 6) } in
-      rtCallBoxed(ba.st, f.v, [ba, ib, bc])
-    else
-      let { r = stEmitVal(f.st, "call %HamValue @ham_array_fold(ptr " + arr.ptr +
-            ", %HamValue " + ib.text + ", ptr " + clo + ")") } in
+  else let { ib = box(bc.st, args[1]), f = rtLookup(ib.st, "rtArrayFold") } in
+    if (f.ok) let { ba = boxPtr(f.st, arr.ptr, 6) } in rtCallBoxed(ba.st, f.v, [ba, ib, bc])
+    else let {
+        r = stEmitVal(
+          f.st,
+          "call %HamValue @ham_array_fold(ptr " + arr.ptr + ", %HamValue " + ib.text + ", ptr " +
+          clo + ")"
+        )
+      } in
       // 同上：fold 结果保持装箱（{} 传播安全）
       { st = r.st, v = hvalV(r.name) }
 
@@ -512,102 +620,88 @@ finishHOF = (st, arr, args, conv, clo, elemOut, accTy) =>
 chainCatHit <- (st, fn, args, i, binds) =>
   let { n = if (isPackFn(fn)) Array.length(fn.params) - 1 else Array.length(args) } in
   if (i >= n) { st = st, hit = true }
-  else
-    let { p = fn.params[i] } in
+  else let { p = fn.params[i] } in
     if (p.cat == "") chainCatHit(st, fn, args, i + 1, binds)
-    else
-      let { gb = genBindsLookup(binds, p.cat, 0) } in
+    else let { gb = genBindsLookup(binds, p.cat, 0) } in
       if (gb != {})
         // 泛型形参：按推断绑定判定（等型要求已由 inferGen 筛选）
         let { j = catIs(args[i], gb.cat) } in
-        if (j == "no") { st = st, hit = false }
-        else chainCatHit(st, fn, args, i + 1, binds)
-      else if (member(p.cat, Array.map(fn.gen, g => g.name)))
-        chainCatHit(st, fn, args, i + 1, binds)
-      else
-        let { rc = resolveCatName(st, fn.env, p.cat) } in
-        let { j = catIs(args[i], rc.v.cat) } in
+        if (j == "no") { st = st, hit = false } else chainCatHit(st, fn, args, i + 1, binds)
+      else if (member(p.cat, Array.map(fn.gen, g => g.name))) chainCatHit(st, fn, args, i + 1, binds)
+      else let { rc = resolveCatName(st, fn.env, p.cat), j = catIs(args[i], rc.v.cat) } in
         if (j == "no") { st = rc.st, hit = false }
         else if (j == "yes") chainCatHit(rc.st, fn, args, i + 1, binds)
         else if (st.usafe) chainCatHit(rc.st, fn, args, i + 1, binds)
-        else
-          let { dr = catDecidableRtSt(rc.st, rc.v.cat) } in
+        else let { dr = catDecidableRtSt(rc.st, rc.v.cat) } in
           if (member(args[i].tag, ["hval", "hcomb"]) && dr.ok)
             chainCatHit(dr.st, fn, args, i + 1, binds)
           else { st = dr.st, hit = false }
 
 chainBranchHit = (st, fn, args) =>
   if (isPackFn(fn))
-    (if (Array.length(args) < Array.length(fn.params) - 1) { st = st, hit = false }
-     else chainBranchGenHit(st, fn, args))
+    (
+      if (Array.length(args) < Array.length(fn.params) - 1) { st = st, hit = false }
+      else chainBranchGenHit(st, fn, args)
+    )
   else if (Array.length(fn.params) != Array.length(args)) { st = st, hit = false }
   else chainBranchGenHit(st, fn, args)
 
 // 数量筛选过后：泛型模式匹配（不命中只筛掉不报错）+ 逐参范畴判定
 chainBranchGenHit = (st, fn, args) =>
   let { gi = inferGen(st, fn.gen, fn, args, 0, []) } in
-  if (!gi.ok) { st = gi.st, hit = false }
-  else
-    let { gc = checkGenCons(gi.st, fn.gen, gi.binds, fn, args, 0, true) } in
-    if (!gc.ok) { st = gc.st, hit = false }
-    else chainCatHit(gc.st, fn, args, 0, gi.binds)
+  if (! gi.ok) { st = gi.st, hit = false }
+  else let { gc = checkGenCons(gi.st, fn.gen, gi.binds, fn, args, 0, true) } in
+    if (! gc.ok) { st = gc.st, hit = false } else chainCatHit(gc.st, fn, args, 0, gi.binds)
 
 chainFilter <- (st, branches, args, i, acc) =>
   if (i >= Array.length(branches)) { st = st, list = acc }
-  else
-    let { h = chainBranchHit(st, branches[i], args) } in
+  else let { h = chainBranchHit(st, branches[i], args) } in
     chainFilter(h.st, branches, args, i + 1, if (h.hit) acc + [branches[i]] else acc)
 
 // 多命中全调用，各结果按 <| 覆写规则合并（0x00 §0x04）
 chainCallAll <- (st, hits, args, i, acc) =>
-  if (i >= Array.length(hits))
-    { st = st, v = if (acc == {}) emptyV else acc }
-  else
-    let { r = callValue(st, hits[i], args) } in
-    let { m = if (acc == {}) { st = r.st, v = r.v }
-              else overrideV(r.st, acc, r.v) } in
+  if (i >= Array.length(hits)) { st = st, v = if (acc == {}) emptyV else acc }
+  else let {
+      r = callValue(st, hits[i], args),
+      m = if (acc == {}) { st = r.st, v = r.v } else overrideV(r.st, acc, r.v)
+    } in
     chainCallAll(m.st, hits, args, i + 1, m.v)
 
 // ---- 参数包（... / ....）----
 
 // 参数包函数：最后一个形参带 pack 标记（旧构造的 param 无 pack 键，{}.pack == true 为假）
 isPackFn = fn =>
-  (Array.length(fn.params) > 0) &&
-    (fn.params[Array.length(fn.params) - 1].pack == true)
+  (Array.length(fn.params) > 0) && (fn.params[Array.length(fn.params) - 1].pack == true)
 
 arrTakeN <- (a, n, i, acc) =>
-  if ((i >= n) || (i >= Array.length(a))) acc
-  else arrTakeN(a, n, i + 1, acc + [a[i]])
+  if ((i >= n) || (i >= Array.length(a))) acc else arrTakeN(a, n, i + 1, acc + [a[i]])
 
 arrDropN <- (a, n, i, acc) =>
-  if (i >= Array.length(a)) acc
-  else arrDropN(a, n, i + 1, if (i >= n) acc + [a[i]] else acc)
+  if (i >= Array.length(a)) acc else arrDropN(a, n, i + 1, if (i >= n) acc + [a[i]] else acc)
 
 atoi <- (s, i, acc) =>
-  if (i >= Array.length(s)) acc
-  else atoi(s, i + 1, acc * 10 + (code(s[i]) - code('0')))
+  if (i >= Array.length(s)) acc else atoi(s, i + 1, acc * 10 + (code(s[i]) - code('0')))
 
 // 参数包标注（...rest: Cat）v0 不支持：lambda 求值时报错（吸收元素的范畴
 // 需要「同构数组范畴」参与类型表达式，类型系统落地前拒绝）
 packAnnIssue <- (params, i) =>
   if (i >= Array.length(params)) false
-  else if ((params[i].pack == true) && (params[i].cat != "")) true
-  else packAnnIssue(params, i + 1)
+  else if ((params[i].pack == true) && (params[i].cat != "")) true else packAnnIssue(params, i + 1)
 
 // 值序列物化为 HamArray：全常量走全局常量数组，否则 ham_array_new + 逐槽位装箱写入
 tryConstVals <- (st, vals, i, inits) =>
   if (i >= Array.length(vals)) { st = st, inits = inits, ok = true }
-  else
-    let { ci = constHvInit(st, vals[i]) } in
+  else let { ci = constHvInit(st, vals[i]) } in
     if (ci.ok) tryConstVals(ci.st, vals, i + 1, inits + [ci.text])
     else { st = ci.st, inits = inits, ok = false }
 
 fillPackSlots <- (st, vals, slots, i) =>
   if (i >= Array.length(vals)) st
-  else
-    let { b = box(st, vals[i]) } in
-    let { se = stEmitVal(b.st, "getelementptr %HamValue, ptr " + slots + ", i64 " + str(i)) } in
-    let { st1 = stEmit(se.st, "store %HamValue " + b.text + ", ptr " + se.name) } in
+  else let {
+      b = box(st, vals[i]),
+      se = stEmitVal(b.st, "getelementptr %HamValue, ptr " + slots + ", i64 " + str(i)),
+      st1 = stEmit(se.st, "store %HamValue " + b.text + ", ptr " + se.name)
+    } in
     fillPackSlots(st1, vals, slots, i + 1)
 
 packArrayV = (st, vals) =>
@@ -615,30 +709,31 @@ packArrayV = (st, vals) =>
   if (c.ok)
     let { g = addGlobalHArray(c.st, vals, c.inits) } in
     { st = g.st, v = harrV(g.name, str(Array.length(vals)), "") }
-  else
-    let { st1 = needRuntime(c.st) } in
-    let { n = emitArrayNew(st1, Array.length(vals)) } in
-    let { sp = stEmitVal(n.st, "getelementptr %HamArray, ptr " + n.v + ", i32 0, i32 1") } in
-    let { sl = stEmitVal(sp.st, "load ptr, ptr " + sp.name) } in
-    let { filled = fillPackSlots(sl.st, vals, sl.name, 0) } in
+  else let {
+      st1 = needRuntime(c.st),
+      n = emitArrayNew(st1, Array.length(vals)),
+      sp = stEmitVal(n.st, "getelementptr %HamArray, ptr " + n.v + ", i32 0, i32 1"),
+      sl = stEmitVal(sp.st, "load ptr, ptr " + sp.name),
+      filled = fillPackSlots(sl.st, vals, sl.name, 0)
+    } in
     { st = filled.st, v = harrV(n.v, str(Array.length(vals)), "") }
 
 // 数组切片：runtime.ham 的 rtArraySlice（from 越界 clamp 为空数组；无 legacy shim）
 emitArraySlice = (st, arr, k) =>
-  let { st1 = needRuntime(st) } in
-  let { f = rtLookup(st1, "rtArraySlice") } in
+  let { st1 = needRuntime(st), f = rtLookup(st1, "rtArraySlice") } in
   if (f.ok)
-    let { ba = boxPtr(f.st, arr.ptr, 6) } in
-    let { bk = boxLit(ba.st, 1, str(k)) } in
-    let { q = rtCallUnboxPtr(bk.st, f.v, [ba, bk]) } in
+    let {
+      ba = boxPtr(f.st, arr.ptr, 6),
+      bk = boxLit(ba.st, 1, str(k)),
+      q = rtCallUnboxPtr(bk.st, f.v, [ba, bk])
+    } in
     { st = q.st, v = harrV(q.v, "", "") }
   else { st = stEmit(f.st, "; ERROR: 参数包分片需要 runtime.ham 提供 rtArraySlice"), v = emptyV }
 
 // 从实参数组逐个取前 n 个元素（hval，越界由 rtArrAt 给 {} —— 全函数语义）
 extractFixed <- (st, arrV, n, i, acc) =>
   if (i >= n) { st = st, vals = acc }
-  else
-    let { r = emitArrayAt(st, arrV, opndV(str(i), "i64")) } in
+  else let { r = emitArrayAt(st, arrV, opndV(str(i), "i64")) } in
     extractFixed(r.st, arrV, n, i + 1, acc + [r.v])
 
 // ---- 泛型 <T: C> 模式匹配（0x00 §0x05）----
@@ -647,19 +742,15 @@ isAnythingCat = c => (c.form == "builtin") && (c.name == "Anything")
 
 genBindsLookup <- (binds, name, i) =>
   if (i >= Array.length(binds)) {}
-  else if (binds[i].name == name) binds[i]
-  else genBindsLookup(binds, name, i + 1)
+  else if (binds[i].name == name) binds[i] else genBindsLookup(binds, name, i + 1)
 
 // 泛型模式匹配（纯判断不发射）：从首个类型可知的同标注实参推断类型参数绑定；
 // 动态实参（catOf 得 Anything）不贡献信息；两个已知实参同标注不同型 → 匹配失败
 inferGen <- (st, gens, fn, args, i, binds) =>
   if (i >= Array.length(fn.params)) { st = st, binds = binds, ok = true }
-  else
-    let { p = fn.params[i] } in
-    if (!member(p.cat, Array.map(gens, g => g.name))) inferGen(st, gens, fn, args, i + 1, binds)
-    else
-      let { t = catOf(args[i]) } in
-      let { b = genBindsLookup(binds, p.cat, 0) } in
+  else let { p = fn.params[i] } in
+    if (! member(p.cat, Array.map(gens, g => g.name))) inferGen(st, gens, fn, args, i + 1, binds)
+    else let { t = catOf(args[i]), b = genBindsLookup(binds, p.cat, 0) } in
       if (isAnythingCat(t)) inferGen(st, gens, fn, args, i + 1, binds)
       else if (b == {}) inferGen(st, gens, fn, args, i + 1, binds + [{ name = p.cat, cat = t }])
       else if (catEq(b.cat, t)) inferGen(st, gens, fn, args, i + 1, binds)
@@ -669,20 +760,25 @@ inferGen <- (st, gens, fn, args, i, binds) =>
 // 无 boxed 实参可断言时按调用方策略处理
 genConUnknown = (st, gens, fn, args, g, catC, filter) =>
   if (st.usafe) { st = st, ok = true }
-  else
-    let { gi = genFirstBoxed(fn.params, args, g.name, 0, 0 - 1) } in
-    let { dr = catDecidableRtSt(st, catC) } in
+  else let {
+      gi = genFirstBoxed(fn.params, args, g.name, 0, 0 - 1),
+      dr = catDecidableRtSt(st, catC)
+    } in
     if ((gi >= 0) && dr.ok)
-      (if (filter) { st = dr.st, ok = true }
-       else
-         let { b = box(dr.st, args[gi]) } in
-         let { c = emitIsRt(b.st, b.text, catC) } in
-         let { a = emitCatAssert(c.st, c.name,
-                   "泛型约束不满足：实参不属于范畴 " + g.cat) } in
-         { st = a, ok = true })
+      (
+        if (filter) { st = dr.st, ok = true }
+        else let {
+            b = box(dr.st, args[gi]),
+            c = emitIsRt(b.st, b.text, catC),
+            a = emitCatAssert(c.st, c.name, "泛型约束不满足：实参不属于范畴 " + g.cat)
+          } in
+          { st = a, ok = true }
+      )
     else if (filter) { st = dr.st, ok = false }
-    else { st = stEmit(dr.st, "; ERROR: 不可判定的泛型约束判定（" + g.name + ": " + g.cat +
-                           "；安全区域拒绝；用 unsafe 放行）"), ok = false }
+    else {
+        st = stEmit(dr.st, "; ERROR: 不可判定的泛型约束判定（" + g.name + ": " + g.cat + "；安全区域拒绝；用 unsafe 放行）"),
+        ok = false
+      }
 
 genFirstBoxed <- (params, args, name, i, found) =>
   if (i >= Array.length(params)) found
@@ -692,65 +788,72 @@ genFirstBoxed <- (params, args, name, i, found) =>
 // 泛型约束检查：推断绑定 ⊆ 声明约束（三值）；filter 模式下失败/不可判定只判不发射
 checkGenCons <- (st, gens, binds, fn, args, i, filter) =>
   if (i >= Array.length(gens)) { st = st, ok = true }
-  else
-    let { g = gens[i] } in
+  else let { g = gens[i] } in
     if (g.cat == "") checkGenCons(st, gens, binds, fn, args, i + 1, filter)
-    else
-      let { b = genBindsLookup(binds, g.name, 0) } in
+    else let { b = genBindsLookup(binds, g.name, 0) } in
       if (b == {})
-        let { rc = resolveCatName(st, fn.env, g.cat) } in
-        let { u = genConUnknown(rc.st, gens, fn, args, g, rc.v.cat, filter) } in
+        let {
+          rc = resolveCatName(st, fn.env, g.cat),
+          u = genConUnknown(rc.st, gens, fn, args, g, rc.v.cat, filter)
+        } in
         if (u.ok) checkGenCons(u.st, gens, binds, fn, args, i + 1, filter)
         else { st = u.st, ok = false }
-      else
-        let { rc = resolveCatName(st, fn.env, g.cat) } in
-        let { s3 = catSubseteq3(b.cat, rc.v.cat) } in
+      else let { rc = resolveCatName(st, fn.env, g.cat), s3 = catSubseteq3(b.cat, rc.v.cat) } in
         if (s3 == "yes") checkGenCons(rc.st, gens, binds, fn, args, i + 1, filter)
         else if (s3 == "no")
-          (if (filter) { st = rc.st, ok = false }
-           else { st = stEmit(rc.st, "; ERROR: 泛型约束不满足：" + g.name + " 的推断范畴不属于 " +
-                                       g.cat), ok = false })
-        else
-          let { u = genConUnknown(rc.st, gens, fn, args, g, rc.v.cat, filter) } in
+          (
+            if (filter) { st = rc.st, ok = false }
+            else {
+                st = stEmit(rc.st, "; ERROR: 泛型约束不满足：" + g.name + " 的推断范畴不属于 " + g.cat),
+                ok = false
+              }
+          )
+        else let { u = genConUnknown(rc.st, gens, fn, args, g, rc.v.cat, filter) } in
           if (u.ok) checkGenCons(u.st, gens, binds, fn, args, i + 1, filter)
           else { st = u.st, ok = false }
 
 // 闭包调用主体（实参已与形参对齐：参数包已物化为末位数组）
 callClos = (st, fn, args) =>
   let { gi = inferGen(st, fn.gen, fn, args, 0, []) } in
-  if (!gi.ok) { st = stEmit(gi.st, "; ERROR: 泛型模式匹配失败（同一类型参数推断出不同范畴）"),
-                v = emptyV }
-  else
-    let { gc = checkGenCons(gi.st, fn.gen, gi.binds, fn, args, 0, false) } in
-    if (!gc.ok) { st = gc.st, v = emptyV }
-    else
-      let { chk = checkArgCats(gc.st, fn, args, 0, gi.binds) } in
-  if (chk.failed) { st = chk.st, v = emptyV }
-  else if (anySymbolic(args)) compileCall(chk.st, fn, args)
-  // 编译期常量展开（interpretCall）不做动态祖先检查之外的预算限制：
-  // 祖先表中已有同一闭包 = 自我/互递归展开，基例条件若为符号则永不触底，
-  // 回退为运行时调用（常量展开本就交给 LLVM，此处只是防御性截断）
-  else if (member(fn.id, chk.st.icallAncestors)) compileCall(chk.st, fn, args)
-  else
-    let { r = interpretCall(chk.st <| {icallAncestors = chk.st.icallAncestors + [fn.id],
-                                       icallDepth = chk.st.icallDepth + 1}, fn, args) } in
-    { st = r.st <| {icallAncestors = chk.st.icallAncestors,
-                    icallDepth = chk.st.icallDepth}, v = r.v }
+  if (! gi.ok) { st = stEmit(gi.st, "; ERROR: 泛型模式匹配失败（同一类型参数推断出不同范畴）"), v = emptyV }
+  else let { gc = checkGenCons(gi.st, fn.gen, gi.binds, fn, args, 0, false) } in
+    if (! gc.ok) { st = gc.st, v = emptyV }
+    else let { chk = checkArgCats(gc.st, fn, args, 0, gi.binds) } in
+      if (chk.failed) { st = chk.st, v = emptyV }
+      else if (anySymbolic(args))
+        compileCall(chk.st, fn, args)
+        // 编译期常量展开（interpretCall）不做动态祖先检查之外的预算限制：
+        // 祖先表中已有同一闭包 = 自我/互递归展开，基例条件若为符号则永不触底，
+        // 回退为运行时调用（常量展开本就交给 LLVM，此处只是防御性截断）
+      else if (member(fn.id, chk.st.icallAncestors)) compileCall(chk.st, fn, args)
+      else let {
+          r = interpretCall(
+            chk.st <|
+            { icallAncestors = chk.st.icallAncestors + [fn.id], icallDepth = chk.st.icallDepth + 1 },
+            fn,
+            args
+          )
+        } in
+        {
+          st = r.st <| { icallAncestors = chk.st.icallAncestors, icallDepth = chk.st.icallDepth },
+          v = r.v
+        }
 
 callValue = (st, fn, args) =>
   if (fn.tag == "empty") { st = st, v = emptyV }
   else if (fn.tag == "native") callNative(st, fn, args)
   else if (fn.tag == "clos")
-    (if (isPackFn(fn))
-       // 参数包函数：实参 ≥ 固定形参数；多余实参物化为 HamArray 绑定到包形参
-       let { k = Array.length(fn.params) - 1 } in
-       if (Array.length(args) < k) { st = stEmit(st, "; ERROR: 参数数量不匹配"), v = emptyV }
-       else
-         let { pk = packArrayV(st, arrDropN(args, k, 0, [])) } in
-         callClos(pk.st, fn, arrTakeN(args, k, 0, []) + [pk.v])
-     else if (Array.length(fn.params) != Array.length(args))
-       { st = stEmit(st, "; ERROR: 参数数量不匹配"), v = emptyV }
-     else callClos(st, fn, args))
+    (
+      if (isPackFn(fn))
+        // 参数包函数：实参 ≥ 固定形参数；多余实参物化为 HamArray 绑定到包形参
+        let { k = Array.length(fn.params) - 1 } in
+        if (Array.length(args) < k) { st = stEmit(st, "; ERROR: 参数数量不匹配"), v = emptyV }
+        else let { pk = packArrayV(st, arrDropN(args, k, 0, [])) } in
+          callClos(pk.st, fn, arrTakeN(args, k, 0, []) + [pk.v])
+      else if (Array.length(fn.params) != Array.length(args))
+        { st = stEmit(st, "; ERROR: 参数数量不匹配"), v = emptyV }
+      else callClos(st, fn, args)
+    )
   else if (fn.tag == "fchain")
     let { hits = chainFilter(st, fn.branches, args, 0, []) } in
     if (Array.length(hits.list) == 0)
@@ -762,41 +865,44 @@ callValue = (st, fn, args) =>
 
 hasSpread <- (args, i) =>
   if (i >= Array.length(args)) false
-  else if (args[i].kind == "spread") true
-  else hasSpread(args, i + 1)
+  else if (args[i].kind == "spread") true else hasSpread(args, i + 1)
 
 // 实参序列按 spread 切段：连续普通实参物化为一段数组，spread 实参须已求值为数组
 buildSegs <- (st, envId, args, i, cur, segs) =>
   if (i >= Array.length(args))
-    (if (Array.length(cur) == 0) { st = st, segs = segs, ok = true }
-     else let { p = packArrayV(st, cur) } in { st = p.st, segs = segs + [p.v], ok = true })
+    (
+      if (Array.length(cur) == 0) { st = st, segs = segs, ok = true }
+      else let { p = packArrayV(st, cur) } in { st = p.st, segs = segs + [p.v], ok = true }
+    )
   else if (args[i].kind == "spread")
-    let { p0 = if (Array.length(cur) == 0) { st = st, segs = segs }
-               else let { p = packArrayV(st, cur) } in { st = p.st, segs = segs + [p.v] } } in
-    let { r = evalE(p0.st, envId, args[i].value) } in
+    let {
+      p0 = if (Array.length(cur) == 0) { st = st, segs = segs }
+      else let { p = packArrayV(st, cur) } in { st = p.st, segs = segs + [p.v] },
+      r = evalE(p0.st, envId, args[i].value)
+    } in
     if (r.v.tag == "harr") buildSegs(r.st, envId, args, i + 1, [], p0.segs + [r.v])
     else { st = stEmit(r.st, "; ERROR: spread 的实参须为数组"), segs = [], ok = false }
-  else
-    let { r = evalE(st, envId, args[i]) } in
-    buildSegs(r.st, envId, args, i + 1, cur + [r.v], segs)
+  else let { r = evalE(st, envId, args[i]) } in buildSegs(r.st, envId, args, i + 1, cur + [r.v], segs)
 
 // 段拼接为一个实参数组；len 跟踪编译期可知总长度（-1 = 不可知）
 concatSegs <- (st, segs, i, accV, accLen) =>
   if (i >= Array.length(segs)) { st = st, v = accV, len = accLen }
-  else
-    let { segLen = if (segs[i].len == "") 0 - 1 else atoi(segs[i].len, 0, 0) } in
+  else let { segLen = if (segs[i].len == "") 0 - 1 else atoi(segs[i].len, 0, 0) } in
     if (accV == {}) concatSegs(st, segs, i + 1, segs[i], segLen)
-    else
-      let { c = arrayConcatV(st, accV, segs[i]) } in
-      concatSegs(c.st, segs, i + 1, c.v,
-                 if ((accLen < 0) || (segLen < 0)) 0 - 1 else accLen + segLen)
+    else let { c = arrayConcatV(st, accV, segs[i]) } in
+      concatSegs(
+        c.st,
+        segs,
+        i + 1,
+        c.v,
+        if ((accLen < 0) || (segLen < 0)) 0 - 1 else accLen + segLen
+      )
 
 evalSpreadCall = (st, envId, fv, args) =>
   let { bs = buildSegs(st, envId, args, 0, [], []) } in
-  if (!bs.ok) { st = bs.st, v = emptyV }
+  if (! bs.ok) { st = bs.st, v = emptyV }
   else if (Array.length(bs.segs) == 0) { st = bs.st, v = emptyV }
-  else
-    let { c = concatSegs(bs.st, bs.segs, 0, {}, 0 - 1) } in
+  else let { c = concatSegs(bs.st, bs.segs, 0, {}, 0 - 1) } in
     spreadDispatch(c.st, envId, fv, c.v, c.len)
 
 // spread 分派：实参已拼成一个数组（len 编译期可知或 -1）。
@@ -806,22 +912,17 @@ evalSpreadCall = (st, envId, fv, args) =>
 spreadDispatch = (st, envId, fv, arrV, len) =>
   if (fv.tag == "empty") { st = st, v = emptyV }
   else if (fv.tag == "clos")
-    (if (isPackFn(fv))
-       let { k = Array.length(fv.params) - 1 } in
-       if ((len >= 0) && (len < k)) { st = stEmit(st, "; ERROR: 参数数量不匹配"), v = emptyV }
-       else
-         let { fx = extractFixed(st, arrV, k, 0, []) } in
-         let { sl = emitArraySlice(fx.st, arrV, k) } in
-         callClos(sl.st, fv, fx.vals + [sl.v])
-     else if (len >= 0)
-       let { fx = extractFixed(st, arrV, len, 0, []) } in
-       callValue(fx.st, fv, fx.vals)
-     else { st = stEmit(st, "; ERROR: spread 实参长度编译期不可知，只有参数包函数能接受"),
-            v = emptyV })
+    (
+      if (isPackFn(fv))
+        let { k = Array.length(fv.params) - 1 } in
+        if ((len >= 0) && (len < k)) { st = stEmit(st, "; ERROR: 参数数量不匹配"), v = emptyV }
+        else let { fx = extractFixed(st, arrV, k, 0, []), sl = emitArraySlice(fx.st, arrV, k) } in
+          callClos(sl.st, fv, fx.vals + [sl.v])
+      else if (len >= 0) let { fx = extractFixed(st, arrV, len, 0, []) } in callValue(fx.st, fv, fx.vals)
+      else { st = stEmit(st, "; ERROR: spread 实参长度编译期不可知，只有参数包函数能接受"), v = emptyV }
+    )
   else if (fv.tag == "fchain")
-    if (len >= 0)
-      let { fx = extractFixed(st, arrV, len, 0, []) } in
-      callValue(fx.st, fv, fx.vals)
+    if (len >= 0) let { fx = extractFixed(st, arrV, len, 0, []) } in callValue(fx.st, fv, fx.vals)
     else spreadChainDispatch(st, envId, fv, arrV)
   else { st = stEmit(st, "; ERROR: spread 只能用于函数调用"), v = emptyV }
 
@@ -830,11 +931,13 @@ spreadDispatch = (st, envId, fv, arrV, len) =>
 // 每个分支按数量条件守卫（参数包分支 ≥ 固定数），命中才调用；结果按 <| 覆写
 // 合并（runtime.ham 的 rtCombOverride 对 {} 恒等），零命中得 {}（运行时全函数语义）
 spreadChainDispatch = (st, envId, fv, arrV) =>
-  let { lo = arrLenOpnd(st, arrV) } in
-  let { e = envNew(lo.st, envId) } in
-  let { st1 = envDefine(e.st, e.id, "__argc", opndV(lo.text, "i64")) } in
-  let { pre = spreadChainPre(st1, e.id, fv.branches, arrV, 0, []) } in
-  let { disp = spreadChainNode(fv.branches, pre.data, 0, {}) } in
+  let {
+    lo = arrLenOpnd(st, arrV),
+    e = envNew(lo.st, envId),
+    st1 = envDefine(e.st, e.id, "__argc", opndV(lo.text, "i64")),
+    pre = spreadChainPre(st1, e.id, fv.branches, arrV, 0, []),
+    disp = spreadChainNode(fv.branches, pre.data, 0, {})
+  } in
   if (disp == {}) { st = stEmit(pre.st, "; ERROR: 空函数链"), v = emptyV }
   else evalE(pre.st, e.id, disp)
 
@@ -842,30 +945,49 @@ spreadChainDispatch = (st, envId, fv, arrV) =>
 // 预取值不被使用）、参数包分支预切片
 spreadChainPre <- (st, envId, branches, arrV, i, acc) =>
   if (i >= Array.length(branches)) { st = st, data = acc }
-  else
-    let { br = branches[i] } in
-    let { pk = isPackFn(br) } in
-    let { k = if (pk) Array.length(br.params) - 1 else Array.length(br.params) } in
-    let { fx = extractFixed(st, arrV, k, 0, []) } in
-    let { sl = if (pk) emitArraySlice(fx.st, arrV, k) else { st = fx.st, v = {} } } in
-    let { st1 = envDefine(sl.st, envId, "__br" + str(i), br) } in
-    spreadChainPre(st1, envId, branches, arrV, i + 1,
-                   acc + [{ c = k, pack = pk, fixed = fx.vals, packV = sl.v }])
+  else let {
+      br = branches[i],
+      pk = isPackFn(br),
+      k = if (pk) Array.length(br.params) - 1 else Array.length(br.params),
+      fx = extractFixed(st, arrV, k, 0, []),
+      sl = if (pk) emitArraySlice(fx.st, arrV, k) else { st = fx.st, v = {} },
+      st1 = envDefine(sl.st, envId, "__br" + str(i), br)
+    } in
+    spreadChainPre(
+      st1,
+      envId,
+      branches,
+      arrV,
+      i + 1,
+      acc + [{ c = k, pack = pk, fixed = fx.vals, packV = sl.v }]
+    )
 
 spreadChainNode <- (branches, data, i, acc) =>
   if (i >= Array.length(branches)) acc
-  else
-    let { d = data[i] } in
-    let { cond = { kind = "binary", op = if (d.pack) ">=" else "==",
-                   lhs = { kind = "ident", name = "__argc" },
-                   rhs = { kind = "int", text = str(d.c) } } } in
-    let { call = if (d.pack)
-                   { kind = "packcall", func = { kind = "ident", name = "__br" + str(i) },
-                     argsV = d.fixed + [d.packV] }
-                 else
-                   { kind = "call", func = { kind = "ident", name = "__br" + str(i) },
-                     args = Array.map(d.fixed, v => { kind = "value", value = v }) } } in
-    let { iff = { kind = "if", cond = cond, then = call, els = { kind = "empty" } } } in
-    spreadChainNode(branches, data, i + 1,
-                    if (acc == {}) iff else { kind = "binary", op = "<|", lhs = acc, rhs = iff })
-
+  else let {
+      d = data[i],
+      cond = {
+        kind = "binary",
+        op = if (d.pack) ">=" else "==",
+        lhs = { kind = "ident", name = "__argc" },
+        rhs = { kind = "int", text = str(d.c) }
+      },
+      call = if (d.pack)
+        {
+          kind = "packcall",
+          func = { kind = "ident", name = "__br" + str(i) },
+          argsV = d.fixed + [d.packV]
+        }
+      else {
+          kind = "call",
+          func = { kind = "ident", name = "__br" + str(i) },
+          args = Array.map(d.fixed, v => { kind = "value", value = v })
+        },
+      iff = { kind = "if", cond = cond, then = call, els = { kind = "empty" } }
+    } in
+    spreadChainNode(
+      branches,
+      data,
+      i + 1,
+      if (acc == {}) iff else { kind = "binary", op = "<|", lhs = acc, rhs = iff }
+    )

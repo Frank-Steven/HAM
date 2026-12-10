@@ -32,7 +32,8 @@ charcV = c => { tag = "charc", c = c }
 emptyV = { tag = "empty" }
 combV = items => { tag = "comb", items = items }
 nativeV = (name, capture) => { tag = "native", name = name, capture = capture }
-closV = (id, params, ret, body, env, gen) => { tag = "clos", id = id, params = params, ret = ret, body = body, env = env, gen = gen }
+closV = (id, params, ret, body, env, gen) =>
+  { tag = "clos", id = id, params = params, ret = ret, body = body, env = env, gen = gen }
 
 // 函数链（<| 连接的多分支函数，0x00 §0x04）：分派按数量筛选 + 范畴匹配，多命中全调用
 fchainV = branches => { tag = "fchain", branches = branches }
@@ -61,40 +62,51 @@ catFromName = name =>
   else emptyV
 
 // 三值判定（0x00 §0x01）：可证属于 yes / 可证不属于 no / 不可判定 unknown
-triAnd = (a, b) => if (a == "no") "no" else if (b == "no") "no" else if ((a == "yes") && (b == "yes")) "yes" else "unknown"
-triOr = (a, b) => if (a == "yes") "yes" else if (b == "yes") "yes" else if ((a == "no") && (b == "no")) "no" else "unknown"
+triAnd = (a, b) =>
+  if (a == "no") "no"
+  else if (b == "no") "no"
+  else if ((a == "yes") && (b == "yes")) "yes" else "unknown"
+triOr = (a, b) =>
+  if (a == "yes") "yes"
+  else if (b == "yes") "yes"
+  else if ((a == "no") && (b == "no")) "no" else "unknown"
 inv3 = a => if (a == "yes") "no" else if (a == "no") "yes" else "unknown"
-diffIs = (a, b) => if (a == "no") "no" else if ((a == "yes") && (b == "no")) "yes" else if ((a == "yes") && (b == "yes")) "no" else "unknown"
+diffIs = (a, b) =>
+  if (a == "no") "no"
+  else if ((a == "yes") && (b == "no")) "yes"
+  else if ((a == "yes") && (b == "yes")) "no" else "unknown"
 
 // 编译期值相等（枚举范畴成员判定用）：opnd 类型与文本、charc、strc、empty
 valuesEq = (a, b) =>
   if (a.tag == "opnd") (b.tag == "opnd") && (a.ty == b.ty) && (a.text == b.text)
   else if (a.tag == "charc") (b.tag == "charc") && (a.c == b.c)
   else if (a.tag == "strc") (b.tag == "strc") && (a.v == b.v)
-  else if (a.tag == "empty") b.tag == "empty"
-  else false
+  else if (a.tag == "empty") b.tag == "empty" else false
 
 // typeof：编译期已知类型 → 范畴（0x00：typeof 保留，返回值为范畴）
 catOfChain <- (branches, i, acc) =>
   if (i >= Array.length(branches)) acc
-  else catOfChain(branches, i + 1,
-         if (i == 0) catOf(branches[0]) else catExtend(acc, catOf(branches[i])))
+  else catOfChain(
+      branches,
+      i + 1,
+      if (i == 0) catOf(branches[0]) else catExtend(acc, catOf(branches[i]))
+    )
 
 catOf <- v =>
   if (v.tag == "opnd")
-    (if (v.ty == "i64") builtinCat("Int")
-     else if (v.ty == "double") builtinCat("Float")
-     else if (v.ty == "i1") builtinCat("Bool")
-     else if (v.ty == "i8") builtinCat("Char")
-     else builtinCat("Anything"))
+    (
+      if (v.ty == "i64") builtinCat("Int")
+      else if (v.ty == "double") builtinCat("Float")
+      else if (v.ty == "i1") builtinCat("Bool")
+      else if (v.ty == "i8") builtinCat("Char") else builtinCat("Anything")
+    )
   else if (v.tag == "charc") builtinCat("Char")
   else if (member(v.tag, ["strc", "hstr"])) builtinCat("String")
   else if (v.tag == "empty") builtinCat("Nothing")
   else if (v.tag == "harr") builtinCat("Array")
   else if (v.tag == "comb")
     { form = "comb", fields = Array.map(v.items, it => { key = it.key, cat = catOf(it.value) }) }
-  else if (v.tag == "clos")
-    { form = "func", params = Array.map(v.params, p => p.cat), ret = v.ret }
+  else if (v.tag == "clos") { form = "func", params = Array.map(v.params, p => p.cat), ret = v.ret }
   else if (v.tag == "fchain")
     // 函数链的类型：各分支 func 范畴经 <~ 连成的成分链
     catOfChain(v.branches, 0, {})
@@ -103,7 +115,8 @@ catOf <- v =>
 // 标量范畴判定：opnd 类型编译期必已知；编译期其他 tag 可证不属于；boxed 值不可判定
 scalarIs = (v, ty) =>
   if (v.tag == "opnd") (if (v.ty == ty) "yes" else "no")
-  else if (member(v.tag, ["charc", "strc", "hstr", "empty", "comb", "harr", "clos", "cat", "native"])) "no"
+  else if (member(v.tag, ["charc", "strc", "hstr", "empty", "comb", "harr", "clos", "cat", "native"]))
+    "no"
   else "unknown"
 
 charIs = v =>
@@ -121,30 +134,37 @@ strIs = v =>
 // 成员判定：值 v 是否属于范畴 c（三值）。递归结构遵循范畴的组合形式
 catIs <- (v, c) =>
   if (c.form == "builtin")
-    (if (c.name == "Anything") (if (v.tag == "empty") "no" else "yes")
-     else if (c.name == "Nothing") (if (v.tag == "empty") "yes" else "no")
-     else if (c.name == "Int") scalarIs(v, "i64")
-     else if (c.name == "Float") scalarIs(v, "double")
-     else if (c.name == "Bool") scalarIs(v, "i1")
-     else if (c.name == "Char") charIs(v)
-     else if (c.name == "String") strIs(v)
-     else if (c.name == "Num")
-       (if (scalarIs(v, "i64") == "yes") "yes" else scalarIs(v, "double"))
-     else if (c.name == "Array") (if (v.tag == "harr") "yes" else if (member(v.tag, ["hval", "hcomb"])) "unknown" else "no")
-     else "unknown")
+    (
+      if (c.name == "Anything") (if (v.tag == "empty") "no" else "yes")
+      else if (c.name == "Nothing") (if (v.tag == "empty") "yes" else "no")
+      else if (c.name == "Int") scalarIs(v, "i64")
+      else if (c.name == "Float") scalarIs(v, "double")
+      else if (c.name == "Bool") scalarIs(v, "i1")
+      else if (c.name == "Char") charIs(v)
+      else if (c.name == "String") strIs(v)
+      else if (c.name == "Num") (if (scalarIs(v, "i64") == "yes") "yes" else scalarIs(v, "double"))
+      else if (c.name == "Array")
+        (if (v.tag == "harr") "yes" else if (member(v.tag, ["hval", "hcomb"])) "unknown" else "no")
+      else "unknown"
+    )
   else if (c.form == "enum")
-    (if (member(v.tag, ["hval", "hcomb"])) "unknown"
-     else if (Array.fold(c.items, false, (f, it) => f || valuesEq(v, it))) "yes" else "no")
+    (
+      if (member(v.tag, ["hval", "hcomb"])) "unknown"
+      else if (Array.fold(c.items, false, (f, it) => f || valuesEq(v, it))) "yes" else "no"
+    )
   else if (c.form == "comb")
-    (if (v.tag == "comb")
-       Array.fold(c.fields, "yes", (acc, f) =>
-         if (acc == "no") "no"
-         else
-           let { it = combFind(v.items, f.key, Array.length(v.items) - 1) } in
-           if (it == {}) "no"
-           else triAnd(acc, catIs(it, f.cat)))
-     else if (member(v.tag, ["hcomb", "hval"])) "unknown"
-     else "no")
+    (
+      if (v.tag == "comb")
+        Array.fold(
+          c.fields,
+          "yes",
+          (acc, f) =>
+            if (acc == "no") "no"
+            else let { it = combFind(v.items, f.key, Array.length(v.items) - 1) } in
+              if (it == {}) "no" else triAnd(acc, catIs(it, f.cat))
+        )
+      else if (member(v.tag, ["hcomb", "hval"])) "unknown" else "no"
+    )
   else if (c.form == "union") triOr(catIs(v, c.lhs), catIs(v, c.rhs))
   else if (c.form == "inter") triAnd(catIs(v, c.lhs), catIs(v, c.rhs))
   else if (c.form == "diff") diffIs(catIs(v, c.lhs), catIs(v, c.rhs))
@@ -160,21 +180,26 @@ catEq <- (a, b) =>
   else if (a.form == "builtin") a.name == b.name
   else if (a.form == "enum")
     (Array.length(a.items) == Array.length(b.items)) &&
-    Array.fold(a.items, true, (ok, it) =>
-      ok && Array.fold(b.items, false, (f, jt) => f || valuesEq(it, jt)))
+    Array.fold(
+      a.items,
+      true,
+      (ok, it) => ok && Array.fold(b.items, false, (f, jt) => f || valuesEq(it, jt))
+    )
   else if (a.form == "comb")
     (Array.length(a.fields) == Array.length(b.fields)) &&
-    Array.fold(a.fields, true, (ok, f) =>
-      ok && Array.fold(b.fields, false, (fnd, g) =>
-             fnd || ((g.key == f.key) && catEq(g.cat, f.cat))))
-  else if (member(a.form, ["union", "inter", "diff"]))
-    catEq(a.lhs, b.lhs) && catEq(a.rhs, b.rhs)
+    Array.fold(
+      a.fields,
+      true,
+      (ok, f) =>
+        ok &&
+        Array.fold(b.fields, false, (fnd, g) => fnd || ((g.key == f.key) && catEq(g.cat, f.cat)))
+    )
+  else if (member(a.form, ["union", "inter", "diff"])) catEq(a.lhs, b.lhs) && catEq(a.rhs, b.rhs)
   else if (a.form == "comp") catEq(a.base, b.base)
   else if (a.form == "func")
-    (Array.length(a.params) == Array.length(b.params)) &&
-    strArrEq(a.params, b.params, 0) && (a.ret == b.ret)
-  else if (a.form == "cond") (a.pred.tag == "clos") && (b.pred.tag == "clos") &&
-                             (a.pred.id == b.pred.id)
+    (Array.length(a.params) == Array.length(b.params)) && strArrEq(a.params, b.params, 0) &&
+    (a.ret == b.ret)
+  else if (a.form == "cond") (a.pred.tag == "clos") && (b.pred.tag == "clos") && (a.pred.id == b.pred.id)
   else if (a.form == "chain")
     (Array.length(a.comps) == Array.length(b.comps)) && catChainEq(a.comps, b.comps, 0)
   else false
@@ -182,26 +207,26 @@ catEq <- (a, b) =>
 // 链式范畴逐成分相等（位置敏感：扩展顺序有语义）
 catChainEq <- (xs, ys, i) =>
   if (i >= Array.length(xs)) true
-  else if (catEq(xs[i], ys[i])) catChainEq(xs, ys, i + 1)
-  else false
+  else if (catEq(xs[i], ys[i])) catChainEq(xs, ys, i + 1) else false
 
 // 内建范畴之间的包含表：Int/Float ⊆ Num，其余交叉一律可证不包含
 builtinSubset = (xn, yn) =>
   if (xn == yn) "yes"
-  else if ((yn == "Num") && member(xn, ["Int", "Float"])) "yes"
-  else "no"
+  else if ((yn == "Num") && member(xn, ["Int", "Float"])) "yes" else "no"
 
 // 枚举 ⊆ 枚举：逐成员值等匹配
 enumSubsetEnum <- (xs, ys, i) =>
   if (i >= Array.length(xs)) "yes"
-  else if (Array.fold(ys, false, (f, jt) => f || valuesEq(xs[i], jt)))
-    enumSubsetEnum(xs, ys, i + 1)
+  else if (Array.fold(ys, false, (f, jt) => f || valuesEq(xs[i], jt))) enumSubsetEnum(xs, ys, i + 1)
   else "no"
 
 // 枚举 ⊆ 其他范畴：逐项退化为 typeof(item) ⊆ y（空枚举 ⊆ 一切）
 enumSubsetCat <- (x, y) =>
-  Array.fold(x.items, "yes", (acc, it) =>
-    if (acc == "no") "no" else triAnd(acc, catSubseteq3(catOf(it), y)))
+  Array.fold(
+    x.items,
+    "yes",
+    (acc, it) => if (acc == "no") "no" else triAnd(acc, catSubseteq3(catOf(it), y))
+  )
 
 // 子集判定（三值，结构包含；0x00：subseteq 保留，成分级递归随 <~ 删除而废止）。
 // func 范畴两端不可判定（参数/返回标注名的相等之外不做推断）
@@ -209,19 +234,18 @@ catSubseteq3 <- (x, y) =>
   if (catEq(x, y)) "yes"
   else if (x.form == "union") triAnd(catSubseteq3(x.lhs, y), catSubseteq3(x.rhs, y))
   else if (x.form == "inter") triOr(catSubseteq3(x.lhs, y), catSubseteq3(x.rhs, y))
-  else if (x.form == "diff")
-    (if (catSubseteq3(x.lhs, y) == "yes") "yes" else "unknown")
-  else if (x.form == "comp")
-    (if ((y.form == "builtin") && (y.name == "Anything")) "yes" else "unknown")
+  else if (x.form == "diff") (if (catSubseteq3(x.lhs, y) == "yes") "yes" else "unknown")
+  else if (x.form == "comp") (if ((y.form == "builtin") && (y.name == "Anything")) "yes" else "unknown")
   else if (x.form == "chain")
     // 成分级（3.0 subseteq 语义）：X 自身或它的某个成分 C 满足 C ⊆ Y
     Array.fold(x.comps, "no", (acc, cc) => triOr(acc, catSubseteq3(cc, y)))
   else if (y.form == "union") triOr(catSubseteq3(x, y.lhs), catSubseteq3(x, y.rhs))
   else if (y.form == "inter") triAnd(catSubseteq3(x, y.lhs), catSubseteq3(x, y.rhs))
   else if (y.form == "diff")
-    (if (catSubseteq3(x, y.lhs) == "no") "no"
-     else if (catSubseteq3(x, y.rhs) == "yes") "no"
-     else "unknown")
+    (
+      if (catSubseteq3(x, y.lhs) == "no") "no"
+      else if (catSubseteq3(x, y.rhs) == "yes") "no" else "unknown"
+    )
   else if (y.form == "comp") "unknown"
   else if (x.form == "func") "unknown"
   else if (y.form == "func") "unknown"
@@ -229,32 +253,38 @@ catSubseteq3 <- (x, y) =>
     // 原子（内建/枚举/组合）对链：成分不可分，可证不包含（catEq 恒等已在上方）
     "no"
   else if ((y.form == "builtin") && (y.name == "Anything"))
-    (if (x.form == "builtin") (if (x.name == "Nothing") "no" else "yes")
-     else if (x.form == "enum")
-       (if (Array.fold(x.items, false, (f, it) => f || (it.tag == "empty"))) "no" else "yes")
-     else "yes")
+    (
+      if (x.form == "builtin") (if (x.name == "Nothing") "no" else "yes")
+      else if (x.form == "enum")
+        (if (Array.fold(x.items, false, (f, it) => f || (it.tag == "empty"))) "no" else "yes")
+      else "yes"
+    )
   else if ((y.form == "builtin") && (y.name == "Nothing"))
-    (if (x.form == "enum")
-       (if (Array.fold(x.items, true, (ok, it) => ok && (it.tag == "empty"))) "yes" else "no")
-     else "no")
+    (
+      if (x.form == "enum")
+        (if (Array.fold(x.items, true, (ok, it) => ok && (it.tag == "empty"))) "yes" else "no")
+      else "no"
+    )
   else if (x.form == "enum")
-    (if (y.form == "enum") enumSubsetEnum(x.items, y.items, 0)
-     else enumSubsetCat(x, y))
+    (if (y.form == "enum") enumSubsetEnum(x.items, y.items, 0) else enumSubsetCat(x, y))
   else if ((x.form == "builtin") && (y.form == "builtin")) builtinSubset(x.name, y.name)
   else if ((x.form == "builtin") && (y.form == "enum"))
     // 有限内建 Bool ⊆ 枚举：true/false 都在项中才成立；其余内建对有限枚举可证不包含
-    (if ((x.name == "Bool") &&
-         Array.fold(y.items, false, (f, it) => f || valuesEq(it, opndV("1", "i1"))) &&
-         Array.fold(y.items, false, (f, it) => f || valuesEq(it, opndV("0", "i1"))))
-       "yes" else "no")
+    (
+      if ((x.name == "Bool") && Array.fold(y.items, false, (f, it) => f || valuesEq(it, opndV("1", "i1"))) && Array.fold(y.items, false, (f, it) => f || valuesEq(it, opndV("0", "i1"))))
+        "yes"
+      else "no"
+    )
   else if ((x.form == "comb") && (y.form == "comb"))
     // 逐键包含：Y 的每个键在 X 中同名且子范畴 ⊆；缺键则可证不包含
-    Array.fold(y.fields, "yes", (acc, f) =>
-      if (acc == "no") "no"
-      else
-        let { g = Array.fold(x.fields, {}, (h, gf) => if (gf.key == f.key) gf else h) } in
-        if (g == {}) "no"
-        else triAnd(acc, catSubseteq3(g.cat, f.cat)))
+    Array.fold(
+      y.fields,
+      "yes",
+      (acc, f) =>
+        if (acc == "no") "no"
+        else let { g = Array.fold(x.fields, {}, (h, gf) => if (gf.key == f.key) gf else h) } in
+          if (g == {}) "no" else triAnd(acc, catSubseteq3(g.cat, f.cat))
+    )
   else "no"
 
 // 真子集：X ⊆ Y 且 Y ⊄ X（相等或反向不可判定时保守处理）
@@ -262,21 +292,25 @@ catSubset3 = (x, y) =>
   let { sx = catSubseteq3(x, y) } in
   if (sx == "no") "no"
   else if (sx == "unknown") "unknown"
-  else
-    let { sy = catSubseteq3(y, x) } in
-    if (sy == "yes") "no" else if (sy == "no") "yes" else "unknown"
+  else let { sy = catSubseteq3(y, x) } in
+    if (sy == "yes") "no"
+    else if (sy == "no") "yes" else "unknown"
 
 arrInit <- (arr, i, acc) =>
-  if (i >= Array.length(arr) - 1) acc
-  else arrInit(arr, i + 1, acc + [arr[i]])
+  if (i >= Array.length(arr) - 1) acc else arrInit(arr, i + 1, acc + [arr[i]])
 
 // 组合范畴的键覆写合并（<~ 的组合面规则同 <|：rhs 覆写同名键，lhs 键序保留，新键追加）
 catMergeCombs = (l, r) =>
-  { form = "comb",
-    fields = Array.fold(r.fields, l.fields, (acc, f) =>
-      let { hit = Array.fold(acc, false, (h, g) => h || (g.key == f.key)) } in
-      if (hit) Array.map(acc, g => if (g.key == f.key) f else g)
-      else acc + [f]) }
+  {
+    form = "comb",
+    fields = Array.fold(
+      r.fields,
+      l.fields,
+      (acc, f) =>
+        let { hit = Array.fold(acc, false, (h, g) => h || (g.key == f.key)) } in
+        if (hit) Array.map(acc, g => if (g.key == f.key) f else g) else acc + [f]
+    )
+  }
 
 // 范畴的扩展（<~，0x00 §0x01 成分链；成员判定逐成分，subseteq 成分级）：
 // 组合面与组合面合并键；枚举面被同面整体替换；其余情形 rhs 追加为新成分
@@ -289,20 +323,17 @@ catExtend <- (l, r) =>
       { form = "chain", comps = arrInit(l.comps, 0, []) + [r] }
     else { form = "chain", comps = l.comps + [r] }
   else if ((l.form == "comb") && (r.form == "comb")) catMergeCombs(l, r)
-  else if ((l.form == "enum") && (r.form == "enum")) r
-  else { form = "chain", comps = [l, r] }
+  else if ((l.form == "enum") && (r.form == "enum")) r else { form = "chain", comps = [l, r] }
 
 // is / isnt：右侧必须为范畴；不可判定在安全区域拒绝（0x00 §0x01 三值判定）；
 // boxed 值（hval/hcomb）的可判定范畴落地为运行时检查（emitIsRt）
 emitIs = (st, v, cv, neg) =>
   if (cv.tag != "cat") { st = stEmit(st, "; ERROR: is 的右侧须为范畴"), v = emptyV }
-  else
-    let { rr = catIsSt(st, v, cv.cat) } in
+  else let { rr = catIsSt(st, v, cv.cat) } in
     if (rr.r == "unknown")
       let { dr = catDecidableRtSt(rr.st, cv.cat) } in
       if (boxableV(v) && dr.ok)
-        let { b = box(dr.st, v) } in
-        let { r2 = emitIsRt(b.st, b.text, cv.cat) } in
+        let { b = box(dr.st, v), r2 = emitIsRt(b.st, b.text, cv.cat) } in
         if (neg)
           let { nx = stEmitVal(r2.st, "xor i1 " + r2.name + ", 1") } in
           { st = nx.st, v = opndV(nx.name, "i1") }
@@ -317,8 +348,7 @@ emitIs = (st, v, cv, neg) =>
 
 // 谓词的定义域标注（单参 clos 的 : Cat）
 predDomCat = (st, pred) =>
-  if ((pred.tag == "clos") && (Array.length(pred.params) == 1) &&
-      (pred.params[0].cat != ""))
+  if ((pred.tag == "clos") && (Array.length(pred.params) == 1) && (pred.params[0].cat != ""))
     let { rc = resolveCatName(st, pred.env, pred.params[0].cat) } in
     { st = rc.st, found = true, cat = rc.v.cat }
   else { st = st, found = false, cat = {} }
@@ -327,35 +357,34 @@ predDomCat = (st, pred) =>
 // 未求值的惰性名按漏报处理——编译期判定另有祖先守卫，漏报只影响运行时白名单宽度）
 selfNames <- (st, fn, names, i, acc) =>
   if (i >= Array.length(names)) acc
-  else
-    let { v = envLookup(st, fn.env, names[i]) } in
+  else let { v = envLookup(st, fn.env, names[i]) } in
     if ((v.tag == "clos") && (v.id == fn.id)) selfNames(st, fn, names, i + 1, acc + [names[i]])
     else selfNames(st, fn, names, i + 1, acc)
 
 // 收集调用点为自名的调用节点
 findSelfCalls <- (selfNs, node, acc) =>
   if (node.kind == "call")
-    let { acc1 = if ((node.func.kind == "ident") && member(node.func.name, selfNs))
-                   acc + [node] else acc } in
+    let {
+      acc1 = if ((node.func.kind == "ident") && member(node.func.name, selfNs)) acc + [node] else acc
+    } in
     findSelfCallsList(selfNs, node.args, 0, findSelfCalls(selfNs, node.func, acc1))
   else if (node.kind == "lambda") findSelfCalls(selfNs, node.body, acc)
   else if (node.kind == "comb") findSelfBinds(selfNs, node.binds, 0, acc)
-  else if (node.kind == "let")
-    findSelfCalls(selfNs, node.body, findSelfCalls(selfNs, node.comb, acc))
-  else if (node.kind == "binary")
-    findSelfCalls(selfNs, node.rhs, findSelfCalls(selfNs, node.lhs, acc))
+  else if (node.kind == "let") findSelfCalls(selfNs, node.body, findSelfCalls(selfNs, node.comb, acc))
+  else if (node.kind == "binary") findSelfCalls(selfNs, node.rhs, findSelfCalls(selfNs, node.lhs, acc))
   else if (node.kind == "unary") findSelfCalls(selfNs, node.operand, acc)
   else if (node.kind == "if")
-    findSelfCalls(selfNs, node.els,
-      findSelfCalls(selfNs, node.then, findSelfCalls(selfNs, node.cond, acc)))
+    findSelfCalls(
+      selfNs,
+      node.els,
+      findSelfCalls(selfNs, node.then, findSelfCalls(selfNs, node.cond, acc))
+    )
   else if (node.kind == "project") findSelfCalls(selfNs, node.obj, acc)
-  else if (node.kind == "index")
-    findSelfCalls(selfNs, node.idx, findSelfCalls(selfNs, node.obj, acc))
+  else if (node.kind == "index") findSelfCalls(selfNs, node.idx, findSelfCalls(selfNs, node.obj, acc))
   else if (member(node.kind, ["array", "struct", "enum", "enumcat"]))
     findSelfCallsList(selfNs, node.items, 0, acc)
   else if (node.kind == "spread") findSelfCalls(selfNs, node.value, acc)
-  else if (node.kind == "condcat") findSelfCalls(selfNs, node.pred, acc)
-  else acc
+  else if (node.kind == "condcat") findSelfCalls(selfNs, node.pred, acc) else acc
 
 findSelfCallsList <- (selfNs, nodes, i, acc) =>
   if (i >= Array.length(nodes)) acc
@@ -374,49 +403,51 @@ countdownCallOk = (fn, call) =>
   else if (call.args[0].op != "-") false
   else if (call.args[0].lhs.kind != "ident") false
   else if (call.args[0].lhs.name != fn.params[0].name) false
-  else if (call.args[0].rhs.kind != "int") false
-  else atoi(call.args[0].rhs.text, 0, 0) > 0
+  else if (call.args[0].rhs.kind != "int") false else atoi(call.args[0].rhs.text, 0, 0) > 0
 
 isParamCmp = (node, pname) =>
   (node.kind == "binary") && member(node.op, ["<=", "<", "==", ">=", ">"]) &&
-    (((node.lhs.kind == "ident") && (node.lhs.name == pname) &&
-      member(node.rhs.kind, ["int", "float"])) ||
-     ((node.rhs.kind == "ident") && (node.rhs.name == pname) &&
-      member(node.lhs.kind, ["int", "float"])))
+  (
+    (
+      (node.lhs.kind == "ident") && (node.lhs.name == pname) &&
+      member(node.rhs.kind, ["int", "float"])
+    ) ||
+    (
+      (node.rhs.kind == "ident") && (node.rhs.name == pname) &&
+      member(node.lhs.kind, ["int", "float"])
+    )
+  )
 
 hasGuardCmp <- (node, pname) =>
   if (isParamCmp(node, pname)) true
   else if (node.kind == "if")
-    hasGuardCmp(node.cond, pname) || hasGuardCmp(node.then, pname) ||
-      hasGuardCmp(node.els, pname)
+    hasGuardCmp(node.cond, pname) || hasGuardCmp(node.then, pname) || hasGuardCmp(node.els, pname)
   else if (node.kind == "binary") hasGuardCmp(node.lhs, pname) || hasGuardCmp(node.rhs, pname)
-  else if (node.kind == "unary") hasGuardCmp(node.operand, pname)
-  else false
+  else if (node.kind == "unary") hasGuardCmp(node.operand, pname) else false
 
 // 参数包尾递归：自调用末实参为 spread 自身的包形参（rest 严格变短）
 isPackRestCall = (fn, call) =>
-  (Array.length(call.args) >= 1) &&
-    (call.args[Array.length(call.args) - 1].kind == "spread") &&
-    (call.args[Array.length(call.args) - 1].value.kind == "ident") &&
-    (call.args[Array.length(call.args) - 1].value.name ==
-       fn.params[Array.length(fn.params) - 1].name)
+  (Array.length(call.args) >= 1) && (call.args[Array.length(call.args) - 1].kind == "spread") &&
+  (call.args[Array.length(call.args) - 1].value.kind == "ident") &&
+  (call.args[Array.length(call.args) - 1].value.name == fn.params[Array.length(fn.params) - 1].name)
 
 // 终止性模式匹配（常见套路白名单，不求全覆盖）：
 // 1. 无自引用；2. 倒计时（首形参 - 正常量 + 比较守卫）；3. 参数包尾递归（rest 严格变短）
 terminates = (st, fn) =>
   if (fn.tag != "clos") { st = st, ok = false }
-  else
-    let { frees = fvOf(fn.body, paramBound(fn.params), []) } in
-    let { sn = selfNames(st, fn, frees, 0, []) } in
-    let { sc = findSelfCalls(sn, fn.body, []) } in
+  else let {
+      frees = fvOf(fn.body, paramBound(fn.params), []),
+      sn = selfNames(st, fn, frees, 0, []),
+      sc = findSelfCalls(sn, fn.body, [])
+    } in
     if (Array.length(sc) == 0) { st = st, ok = true }
-    else if (isPackFn(fn))
-      { st = st, ok = Array.fold(sc, true, (a, c) => a && isPackRestCall(fn, c)) }
-    else
-      { st = st,
+    else if (isPackFn(fn)) { st = st, ok = Array.fold(sc, true, (a, c) => a && isPackRestCall(fn, c)) }
+    else {
+        st = st,
         ok = (Array.length(fn.params) >= 1) &&
-             Array.fold(sc, true, (a, c) => a && countdownCallOk(fn, c)) &&
-             hasGuardCmp(fn.body, fn.params[0].name) }
+        Array.fold(sc, true, (a, c) => a && countdownCallOk(fn, c)) &&
+        hasGuardCmp(fn.body, fn.params[0].name)
+      }
 
 // 条件范畴的编译期成员判定（3.0：f(x) 为 true 即属于；定义域之外不判入）。
 // 非常量实参不可判定；常量实参经 callValue 求值（递归谓词在祖先守卫下回退
@@ -425,20 +456,17 @@ catCondIs = (st, v, pred) =>
   let { pd = predDomCat(st, pred) } in
   if (pd.found && (catIs(v, pd.cat) == "no")) { st = pd.st, r = "no" }
   else if (anySymbolic([v])) { st = pd.st, r = "unknown" }
-  else
-    let { res = callValue(pd.st, pred, [v]) } in
+  else let { res = callValue(pd.st, pred, [v]) } in
     if ((res.v.tag == "opnd") && (res.v.ty == "i1") && (res.v.text == "1"))
       { st = res.st, r = "yes" }
     else if ((res.v.tag == "opnd") && (res.v.ty == "i1") && (res.v.text == "0"))
       { st = res.st, r = "no" }
     else if (res.v.tag == "empty") { st = res.st, r = "no" }
-    else if (anySymbolic([res.v])) { st = res.st, r = "unknown" }
-    else { st = res.st, r = "no" }
+    else if (anySymbolic([res.v])) { st = res.st, r = "unknown" } else { st = res.st, r = "no" }
 
 // 需要 st 的成员判定入口（条件范畴经谓词求值，其余纯判定）
 catIsSt = (st, v, c) =>
-  if (c.form == "cond") catCondIs(st, v, c.pred)
-  else { st = st, r = catIs(v, c) }
+  if (c.form == "cond") catCondIs(st, v, c.pred) else { st = st, r = catIs(v, c) }
 
 // 可装箱值（条件范畴的 unknown 判定可降级为运行时检查：字面量经 boxLit、
 // 容器/动态值经 box；comb 可能含运行时槽位，不列入）
@@ -452,33 +480,28 @@ catDecidableRt <- c =>
   else if (member(c.form, ["union", "inter", "diff"])) catDecidableRt(c.lhs) && catDecidableRt(c.rhs)
   else if (c.form == "comp") catDecidableRt(c.base)
   else if (c.form == "comb") Array.fold(c.fields, true, (a, f) => a && catDecidableRt(f.cat))
-  else if (c.form == "chain") Array.fold(c.comps, true, (a, cc) => a && catDecidableRt(cc))
-  else false
+  else if (c.form == "chain") Array.fold(c.comps, true, (a, cc) => a && catDecidableRt(cc)) else false
 
 // 需要 st 的运行时可判定入口：条件范畴（含嵌套在代数/组合/链里的）经终止性
 // 模式匹配，其余结构递归下钻；builtin/enum 等叶子走纯判定
 catDecidableRtSt <- (st, c) =>
-  if (c.form == "cond")
-    let { t = terminates(st, c.pred) } in { st = t.st, ok = t.ok }
+  if (c.form == "cond") let { t = terminates(st, c.pred) } in { st = t.st, ok = t.ok }
   else if (member(c.form, ["union", "inter", "diff"]))
-    let { l = catDecidableRtSt(st, c.lhs) } in
-    let { r = catDecidableRtSt(l.st, c.rhs) } in { st = r.st, ok = l.ok && r.ok }
+    let { l = catDecidableRtSt(st, c.lhs), r = catDecidableRtSt(l.st, c.rhs) } in
+    { st = r.st, ok = l.ok && r.ok }
   else if (c.form == "comp") catDecidableRtSt(st, c.base)
   else if (c.form == "comb") combDecSt(st, c.fields, 0)
-  else if (c.form == "chain") chainDecSt(st, c.comps, 0)
-  else { st = st, ok = catDecidableRt(c) }
+  else if (c.form == "chain") chainDecSt(st, c.comps, 0) else { st = st, ok = catDecidableRt(c) }
 
 combDecSt <- (st, fields, i) =>
   if (i >= Array.length(fields)) { st = st, ok = true }
-  else
-    let { h = catDecidableRtSt(st, fields[i].cat) } in
-    let { r = combDecSt(h.st, fields, i + 1) } in { st = r.st, ok = h.ok && r.ok }
+  else let { h = catDecidableRtSt(st, fields[i].cat), r = combDecSt(h.st, fields, i + 1) } in
+    { st = r.st, ok = h.ok && r.ok }
 
 chainDecSt <- (st, comps, i) =>
   if (i >= Array.length(comps)) { st = st, ok = true }
-  else
-    let { h = catDecidableRtSt(st, comps[i]) } in
-    let { r = chainDecSt(h.st, comps, i + 1) } in { st = r.st, ok = h.ok && r.ok }
+  else let { h = catDecidableRtSt(st, comps[i]), r = chainDecSt(h.st, comps, i + 1) } in
+    { st = r.st, ok = h.ok && r.ok }
 
 // 运行时范畴判定：boxed HamValue（文本）的成员检查，产出 i1（寄存器）。
 // 运行时是二值逻辑——三值性是编译期概念，union→or / inter→and / diff→a&&!b / comp→!base
@@ -486,20 +509,25 @@ emitIsRt <- (st, hvT, c) =>
   if (c.form == "builtin") emitIsBuiltinRt(st, hvT, c.name)
   else if (c.form == "enum") emitIsEnumRt(st, hvT, c.items, 0, "0")
   else if (member(c.form, ["union", "inter"]))
-    let { l = emitIsRt(st, hvT, c.lhs) } in
-    let { r = emitIsRt(l.st, hvT, c.rhs) } in
-    let { o = stEmitVal(r.st, (if (c.form == "union") "or" else "and") + " i1 " + l.name +
-                             ", " + r.name) } in
+    let {
+      l = emitIsRt(st, hvT, c.lhs),
+      r = emitIsRt(l.st, hvT, c.rhs),
+      o = stEmitVal(
+        r.st,
+        (if (c.form == "union") "or" else "and") + " i1 " + l.name + ", " + r.name
+      )
+    } in
     { st = o.st, name = o.name }
   else if (c.form == "diff")
-    let { l = emitIsRt(st, hvT, c.lhs) } in
-    let { r = emitIsRt(l.st, hvT, c.rhs) } in
-    let { nr = stEmitVal(r.st, "xor i1 " + r.name + ", 1") } in
-    let { a = stEmitVal(nr.st, "and i1 " + l.name + ", " + nr.name) } in
+    let {
+      l = emitIsRt(st, hvT, c.lhs),
+      r = emitIsRt(l.st, hvT, c.rhs),
+      nr = stEmitVal(r.st, "xor i1 " + r.name + ", 1"),
+      a = stEmitVal(nr.st, "and i1 " + l.name + ", " + nr.name)
+    } in
     { st = a.st, name = a.name }
   else if (c.form == "comp")
-    let { b = emitIsRt(st, hvT, c.base) } in
-    let { nb = stEmitVal(b.st, "xor i1 " + b.name + ", 1") } in
+    let { b = emitIsRt(st, hvT, c.base), nb = stEmitVal(b.st, "xor i1 " + b.name + ", 1") } in
     { st = nb.st, name = nb.name }
   else if (c.form == "comb") emitIsCombRt(st, hvT, c.fields, 0, "1")
   else if (c.form == "chain") emitIsChainRt(st, hvT, c.comps, 0, "1")
@@ -510,36 +538,38 @@ emitIsRt <- (st, hvT, c) =>
 // 判出检查（不匹配即假，3.0 语义），命中才调用谓词；结果按 Bool 拆箱
 emitIsCondRt = (st, hvT, pred) =>
   let { pd = predDomCat(st, pred) } in
-  if (!pd.found) emitCondCall(pd.st, hvT, pred)
-  else
-    let { d = emitIsRt(pd.st, hvT, pd.cat) } in
-    let { l1 = stFreshLabel(d.st, "cdomt") } in
-    let { l2 = stFreshLabel(l1.st, "cdomf") } in
-    let { l3 = stFreshLabel(l2.st, "cdomm") } in
-    let { st1 = stEmit(l3.st, "br i1 " + d.name + ", label %" + l1.name +
-                       ", label %" + l2.name) } in
-    let { st2 = stBeginBlock(st1, l1.name) } in
-    let { cc = emitCondCall(st2, hvT, pred) } in
-    let { st3 = stBr(cc.st, l3.name) } in
-    let { st4 = stBeginBlock(st3, l2.name) } in
-    let { st5 = stBr(st4, l3.name) } in
-    let { st6 = stBeginBlock(st5, l3.name) } in
-    let { p = stEmitVal(st6, "phi i1 [ " + cc.name + ", %" + cc.st.curLabel +
-                        " ], [ 0, %" + l2.name + " ]") } in
+  if (! pd.found) emitCondCall(pd.st, hvT, pred)
+  else let {
+      d = emitIsRt(pd.st, hvT, pd.cat),
+      l1 = stFreshLabel(d.st, "cdomt"),
+      l2 = stFreshLabel(l1.st, "cdomf"),
+      l3 = stFreshLabel(l2.st, "cdomm"),
+      st1 = stEmit(l3.st, "br i1 " + d.name + ", label %" + l1.name + ", label %" + l2.name),
+      st2 = stBeginBlock(st1, l1.name),
+      cc = emitCondCall(st2, hvT, pred),
+      st3 = stBr(cc.st, l3.name),
+      st4 = stBeginBlock(st3, l2.name),
+      st5 = stBr(st4, l3.name),
+      st6 = stBeginBlock(st5, l3.name),
+      p = stEmitVal(
+        st6,
+        "phi i1 [ " + cc.name + ", %" + cc.st.curLabel + " ], [ 0, %" + l2.name + " ]"
+      )
+    } in
     { st = p.st, name = p.name }
 
 emitCondCall = (st, hvT, pred) =>
-  let { r = callValue(st, pred, [hvalV(hvT)]) } in
-  let { b = box(r.st, r.v) } in
-  let { c = emitCoerce(b.st, b.text, 4, "i1", "条件范畴谓词未返回 Bool") } in
+  let {
+    r = callValue(st, pred, [hvalV(hvT)]),
+    b = box(r.st, r.v),
+    c = emitCoerce(b.st, b.text, 4, "i1", "条件范畴谓词未返回 Bool")
+  } in
   { st = c.st, name = c.v.text }
 
 // 链式范畴运行时判定：逐成分 and 累积（多面值落地前，运行时恒假也是正确结果）
 emitIsChainRt <- (st, hvT, comps, i, acc) =>
   if (i >= Array.length(comps)) { st = st, name = acc }
-  else
-    let { r = emitIsRt(st, hvT, comps[i]) } in
-    let { a = stEmitVal(r.st, "and i1 " + acc + ", " + r.name) } in
+  else let { r = emitIsRt(st, hvT, comps[i]), a = stEmitVal(r.st, "and i1 " + acc + ", " + r.name) } in
     emitIsChainRt(a.st, hvT, comps, i + 1, a.name)
 
 // HamValue tag 检查：Nothing=0 Int=1 Float=2 Char=3 Bool=4 String=5 Array=6
@@ -547,52 +577,56 @@ emitIsChainRt <- (st, hvT, comps, i, acc) =>
 emitIsBuiltinRt = (st, hvT, name) =>
   let { t = stEmitVal(st, "extractvalue %HamValue " + hvT + ", 0") } in
   if (name == "Anything")
-    let { r = stEmitVal(t.st, "icmp ne i32 " + t.name + ", 0") } in
-    { st = r.st, name = r.name }
+    let { r = stEmitVal(t.st, "icmp ne i32 " + t.name + ", 0") } in { st = r.st, name = r.name }
   else if (name == "Num")
-    let { e1 = stEmitVal(t.st, "icmp eq i32 " + t.name + ", 1") } in
-    let { e2 = stEmitVal(e1.st, "icmp eq i32 " + t.name + ", 2") } in
-    let { o = stEmitVal(e2.st, "or i1 " + e1.name + ", " + e2.name) } in
+    let {
+      e1 = stEmitVal(t.st, "icmp eq i32 " + t.name + ", 1"),
+      e2 = stEmitVal(e1.st, "icmp eq i32 " + t.name + ", 2"),
+      o = stEmitVal(e2.st, "or i1 " + e1.name + ", " + e2.name)
+    } in
     { st = o.st, name = o.name }
-  else
-    let { tagN = if (name == "Nothing") 0
-                 else if (name == "Int") 1
-                 else if (name == "Float") 2
-                 else if (name == "Char") 3
-                 else if (name == "Bool") 4
-                 else if (name == "String") 5
-                 else 6 } in
-    let { r = stEmitVal(t.st, "icmp eq i32 " + t.name + ", " + str(tagN)) } in
+  else let {
+      tagN = if (name == "Nothing") 0
+      else if (name == "Int") 1
+      else if (name == "Float") 2
+      else if (name == "Char") 3
+      else if (name == "Bool") 4
+      else if (name == "String") 5 else 6,
+      r = stEmitVal(t.st, "icmp eq i32 " + t.name + ", " + str(tagN))
+    } in
     { st = r.st, name = r.name }
 
 // 枚举范畴运行时判定：逐项等值（emitEq 复用动态分派），or 累积
 emitIsEnumRt <- (st, hvT, items, i, acc) =>
   if (i >= Array.length(items)) { st = st, name = acc }
-  else
-    let { e = emitEq(st, "==", hvalV(hvT), items[i]) } in
-    let { o = stEmitVal(e.st, "or i1 " + acc + ", " + e.v.text) } in
+  else let {
+      e = emitEq(st, "==", hvalV(hvT), items[i]),
+      o = stEmitVal(e.st, "or i1 " + acc + ", " + e.v.text)
+    } in
     emitIsEnumRt(o.st, hvT, items, i + 1, o.name)
 
 // 组合范畴运行时判定：逐键 dyn 投影（缺键得 Empty，递归判定自然为假），and 累积
 emitIsCombRt <- (st, hvT, fields, i, acc) =>
   if (i >= Array.length(fields)) { st = st, name = acc }
-  else
-    let { p = emitDynProj(st, hvalV(hvT), fields[i].key) } in
-    let { r = emitIsRt(p.st, p.v.text, fields[i].cat) } in
-    let { a = stEmitVal(r.st, "and i1 " + acc + ", " + r.name) } in
+  else let {
+      p = emitDynProj(st, hvalV(hvT), fields[i].key),
+      r = emitIsRt(p.st, p.v.text, fields[i].cat),
+      a = stEmitVal(r.st, "and i1 " + acc + ", " + r.name)
+    } in
     emitIsCombRt(a.st, hvT, fields, i + 1, a.name)
 
 // 实参范畴的运行时断言（0x05：符号值降级为运行时断言；失败 ham_trap + unreachable）
 emitCatAssert = (st, checkName, msg) =>
-  let { g = addGlobalString(needRuntime(st), msg) } in
-  let { badL = stFreshLabel(g.st, "annbad") } in
-  let { okL = stFreshLabel(badL.st, "annok") } in
-  let { nx = stEmitVal(okL.st, "xor i1 " + checkName + ", 1") } in
-  let { st1 = stEmit(nx.st, "br i1 " + nx.name + ", label %" + badL.name +
-                     ", label %" + okL.name) } in
-  let { st2 = stBeginBlock(st1, badL.name) } in
-  let { st3 = emitTrap(st2, g.name) } in
-  let { st4 = stEmit(st3, "unreachable") } in
+  let {
+    g = addGlobalString(needRuntime(st), msg),
+    badL = stFreshLabel(g.st, "annbad"),
+    okL = stFreshLabel(badL.st, "annok"),
+    nx = stEmitVal(okL.st, "xor i1 " + checkName + ", 1"),
+    st1 = stEmit(nx.st, "br i1 " + nx.name + ", label %" + badL.name + ", label %" + okL.name),
+    st2 = stBeginBlock(st1, badL.name),
+    st3 = emitTrap(st2, g.name),
+    st4 = stEmit(st3, "unreachable")
+  } in
   stBeginBlock(st4, okL.name)
 
 // 实参 vs 形参范畴标注的编译期检查（0x00 §0x02 错误模型：类型错误是唯一报错）。
@@ -600,53 +634,48 @@ emitCatAssert = (st, checkName, msg) =>
 // boxed 且可运行时判定 → 降级为运行时断言；无标注形参跳过
 checkArgCats <- (st, fn, args, i, binds) =>
   if (i >= Array.length(args)) { st = st, failed = false }
-  else
-    let { p = fn.params[i] } in
+  else let { p = fn.params[i] } in
     if (p.cat == "") checkArgCats(st, fn, args, i + 1, binds)
-    else
-      let { gb = genBindsLookup(binds, p.cat, 0) } in
+    else let { gb = genBindsLookup(binds, p.cat, 0) } in
       if (gb != {})
         // 泛型形参：直接用推断绑定判定（模式匹配的等型要求已由 inferGen 保证）
         let { r = catIs(args[i], gb.cat) } in
         if (r == "no")
-          { st = stEmit(st, "; ERROR: 类型不匹配：第 " + str(i + 1) +
-                            " 个实参不属于泛型绑定 " + p.cat), failed = true }
+          {
+            st = stEmit(st, "; ERROR: 类型不匹配：第 " + str(i + 1) + " 个实参不属于泛型绑定 " + p.cat),
+            failed = true
+          }
         else checkArgCats(st, fn, args, i + 1, binds)
       else if (member(p.cat, Array.map(fn.gen, g => g.name)))
         // 未绑定的泛型形参（实参全动态）：约束断言已由 checkGenCons 落地
         checkArgCats(st, fn, args, i + 1, binds)
-      else
-        let { rc = resolveCatName(st, fn.env, p.cat) } in
-        let { rr = catIsSt(rc.st, args[i], rc.v.cat) } in
+      else let { rc = resolveCatName(st, fn.env, p.cat), rr = catIsSt(rc.st, args[i], rc.v.cat) } in
         if (rr.r == "no")
-          { st = stEmit(rr.st, "; ERROR: 类型不匹配：第 " + str(i + 1) +
-                              " 个实参不属于范畴 " + p.cat), failed = true }
+          {
+            st = stEmit(rr.st, "; ERROR: 类型不匹配：第 " + str(i + 1) + " 个实参不属于范畴 " + p.cat),
+            failed = true
+          }
         else if (rr.r == "unknown")
           if (rr.st.usafe) checkArgCats(rr.st, fn, args, i + 1, binds)
-          else
-            let { dr = catDecidableRtSt(rr.st, rc.v.cat) } in
+          else let { dr = catDecidableRtSt(rr.st, rc.v.cat) } in
             if (boxableV(args[i]) && dr.ok)
-              let { b = box(dr.st, args[i]) } in
-              let { c = emitIsRt(b.st, b.text, rc.v.cat) } in
-              let { a = emitCatAssert(c.st, c.name,
-                       "类型不匹配：第 " + str(i + 1) + " 个实参不属于范畴 " + p.cat) } in
+              let {
+                b = box(dr.st, args[i]),
+                c = emitIsRt(b.st, b.text, rc.v.cat),
+                a = emitCatAssert(c.st, c.name, "类型不匹配：第 " + str(i + 1) + " 个实参不属于范畴 " + p.cat)
+              } in
               checkArgCats(a, fn, args, i + 1, binds)
-            else { st = stEmit(dr.st,
-                      "; ERROR: 不可判定的实参范畴判定（安全区域拒绝；用 unsafe 放行）"),
-                   failed = true }
+            else { st = stEmit(dr.st, "; ERROR: 不可判定的实参范畴判定（安全区域拒绝；用 unsafe 放行）"), failed = true }
         else checkArgCats(rr.st, fn, args, i + 1, binds)
 
 // 标注中的范畴名：完整走 ident 求值（内建注册表 → env → lazy 声明），再验证确为范畴
 resolveCatName = (st, envId, name) =>
   let { r = evalE(st, envId, { kind = "ident", name = name }) } in
   if (r.v.tag == "cat") r
-  else { st = stEmit(r.st, "; ERROR: 标注中的名称不是范畴 " + name),
-         v = catV(builtinCat("Anything")) }
+  else { st = stEmit(r.st, "; ERROR: 标注中的名称不是范畴 " + name), v = catV(builtinCat("Anything")) }
 
 // 组合范畴字段逐个解析（标注名 → 范畴）
 catFields <- (st, envId, fields, i, acc) =>
   if (i >= Array.length(fields)) { st = st, vals = acc }
-  else
-    let { r = resolveCatName(st, envId, fields[i].cat) } in
+  else let { r = resolveCatName(st, envId, fields[i].cat) } in
     catFields(r.st, envId, fields, i + 1, acc + [{ key = fields[i].key, cat = r.v.cat }])
-

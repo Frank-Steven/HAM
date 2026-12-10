@@ -1,12 +1,10 @@
-import("../compiler.ham")
+import ("../compiler.ham")
 // 组合拆散逐键运算（0x00 §0x03）：comb ⊕ scalar 逐键分布、comb ⊕ comb
 // 公共键运算独有键透传、嵌套组合递归拆散、关系比较逐键得 Bool 组合
-{ os } = import("os")
-src = "{ os } = import(\"os\")\n" +
-  "c = { x = 1, y = 2 } + 3\n" +
-  "d = 10 - { x = 1, y = 2 }\n" +
-  "e = { x = 1, y = 2 } + { x = 10, z = 5 }\n" +
-  "n = { a = { b = 1 } } * 2\n" +
+{ os } = import ("os")
+src =
+  "{ os } = import(\"os\")\n" + "c = { x = 1, y = 2 } + 3\n" + "d = 10 - { x = 1, y = 2 }\n" +
+  "e = { x = 1, y = 2 } + { x = 10, z = 5 }\n" + "n = { a = { b = 1 } } * 2\n" +
   "m = { x = 1, y = 5 } > 3\n" +
   "main = os.output(str(c.x) + str(c.y) + \" \" + str(d.x) + str(d.y) + \" \" +" +
   " str(e.x) + str(e.y) + str(e.z) + \" \" + str(n.a.b) + \" \" + str(m.x) + str(m.y) + \"\\n\")\n"

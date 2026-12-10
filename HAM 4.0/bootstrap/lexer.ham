@@ -22,34 +22,30 @@ member = (x, arr) => Array.fold(arr, false, (found, e) => found || (e == x))
 
 // 取子串：从 i 起至多 n 个字符（越界截断）；递归结果参与拼接，须 -> String 标注
 substr <- (src, i, n) -> String =>
-  if ((n <= 0) || (i >= Array.length(src))) ""
-  else src[i] + substr(src, i + 1, n - 1)
+  if ((n <= 0) || (i >= Array.length(src))) "" else src[i] + substr(src, i + 1, n - 1)
 
 // ---- 各类 token 的扫描器：均返回 { i = <结束位置>, text = <文本> } ----
 
 scanIdent <- (src, i, acc) =>
-  if (isAlnum(src[i])) scanIdent(src, i + 1, acc + src[i])
-  else { i = i, text = acc }
+  if (isAlnum(src[i])) scanIdent(src, i + 1, acc + src[i]) else { i = i, text = acc }
 
 // 数字：整数部分 + 可选 .小数（. 后必须是数字，否则 . 留给运算符）
 scanNumber = (src, i) =>
   let { ri = scanInt(src, i, "") } in
   if ((src[ri.i] == '.') && isDigit(src[ri.i + 1]))
     let { rf = scanInt(src, ri.i + 1, "") } in
-      { i = rf.i, text = ri.text + "." + rf.text, kind = "float" }
+    { i = rf.i, text = ri.text + "." + rf.text, kind = "float" }
   else { i = ri.i, text = ri.text, kind = "int" }
 
 scanInt <- (src, i, acc) =>
-  if (isDigit(src[i])) scanInt(src, i + 1, acc + src[i])
-  else { i = i, text = acc }
+  if (isDigit(src[i])) scanInt(src, i + 1, acc + src[i]) else { i = i, text = acc }
 
 // 转义字符解码（\ 后的字符 -> 实际字符）
 escapeOf = c =>
   if (c == 'n') '\n'
   else if (c == 't') '\t'
   else if (c == 'r') '\r'
-  else if (c == '0') '\0'
-  else c
+  else if (c == '0') '\0' else c
 
 // 字符串字面量：i 在开引号之后
 scanString <- (src, i, acc) =>
@@ -66,23 +62,46 @@ scanChar = (src, i) =>
 
 // 行注释：跳到换行符（不含），由主循环发出 newline token；返回 Int 位置，须标注
 skipComment <- (src, i) -> Int =>
-  if ((i >= Array.length(src)) || (src[i] == '\n')) i
-  else skipComment(src, i + 1)
+  if ((i >= Array.length(src)) || (src[i] == '\n')) i else skipComment(src, i + 1)
 
 // ---- 运算符：最长匹配 ----
 
 ops4 = ["...."]
 ops3 = ["<=>", "..."]
 ops2 = ["<-", "<|", "|>", "<~", "->", "=>", "<=", ">=", "==", "!=", "&&", "||"]
-ops1 = ["+", "-", "*", "/", "%", "<", ">", "=", ".", ",", "(", ")", "{", "}",
-        "[", "]", "$", "`", "!", "~", "|", "&", ":", "#"]
+ops1 =
+  [
+    "+",
+    "-",
+    "*",
+    "/",
+    "%",
+    "<",
+    ">",
+    "=",
+    ".",
+    ",",
+    "(",
+    ")",
+    "{",
+    "}",
+    "[",
+    "]",
+    "$",
+    "`",
+    "!",
+    "~",
+    "|",
+    "&",
+    ":",
+    "#"
+  ]
 
 matchOp = (src, i) =>
   if (member(substr(src, i, 4), ops4)) substr(src, i, 4)
   else if (member(substr(src, i, 3), ops3)) substr(src, i, 3)
   else if (member(substr(src, i, 2), ops2)) substr(src, i, 2)
-  else if (member(substr(src, i, 1), ops1)) substr(src, i, 1)
-  else ""
+  else if (member(substr(src, i, 1), ops1)) substr(src, i, 1) else ""
 
 // ---- 主循环 ----
 
@@ -101,22 +120,22 @@ lex <- (src, i, acc, pending) =>
     let { p = pushTok(acc, pending, tok("newline", "")) } in lex(src, i + 1, p.acc, p.pending)
   else if (substr(src, i, 2) == "//") lex(src, skipComment(src, i), acc, pending)
   else if (isAlpha(src[i]))
-    let { r = scanIdent(src, i, "") } in
-    let { p = pushTok(acc, pending, tok("ident", r.text)) } in lex(src, r.i, p.acc, p.pending)
+    let { r = scanIdent(src, i, ""), p = pushTok(acc, pending, tok("ident", r.text)) } in
+    lex(src, r.i, p.acc, p.pending)
   else if (isDigit(src[i]))
-    let { r = scanNumber(src, i) } in
-    let { p = pushTok(acc, pending, tok(r.kind, r.text)) } in lex(src, r.i, p.acc, p.pending)
+    let { r = scanNumber(src, i), p = pushTok(acc, pending, tok(r.kind, r.text)) } in
+    lex(src, r.i, p.acc, p.pending)
   else if (src[i] == '"')
-    let { r = scanString(src, i + 1, "") } in
-    let { p = pushTok(acc, pending, tok("string", r.text)) } in lex(src, r.i, p.acc, p.pending)
+    let { r = scanString(src, i + 1, ""), p = pushTok(acc, pending, tok("string", r.text)) } in
+    lex(src, r.i, p.acc, p.pending)
   else if (src[i] == '\'')
-    let { r = scanChar(src, i + 1) } in
-    let { p = pushTok(acc, pending, tok("char", r.text)) } in lex(src, r.i, p.acc, p.pending)
-  else
-    let { o = matchOp(src, i) } in
+    let { r = scanChar(src, i + 1), p = pushTok(acc, pending, tok("char", r.text)) } in
+    lex(src, r.i, p.acc, p.pending)
+  else let { o = matchOp(src, i) } in
     if (o == "")
-      let { p = pushTok(acc, pending, tok("bad", "" + src[i])) } in lex(src, i + 1, p.acc, p.pending)
-    else
-      let { p = pushTok(acc, pending, tok("op", o)) } in lex(src, i + Array.length(o), p.acc, p.pending)
+      let { p = pushTok(acc, pending, tok("bad", "" + src[i])) } in
+      lex(src, i + 1, p.acc, p.pending)
+    else let { p = pushTok(acc, pending, tok("op", o)) } in
+      lex(src, i + Array.length(o), p.acc, p.pending)
 
 tokenize = src => lex(src, 0, [], [])
