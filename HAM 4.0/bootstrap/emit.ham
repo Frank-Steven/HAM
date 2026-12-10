@@ -138,7 +138,146 @@ catIs <- (v, c) =>
   else if (c.form == "inter") triAnd(catIs(v, c.lhs), catIs(v, c.rhs))
   else if (c.form == "diff") diffIs(catIs(v, c.lhs), catIs(v, c.rhs))
   else if (c.form == "comp") inv3(catIs(v, c.base))
+  else if (c.form == "chain")
+    // 链的成员判定：值的各面分别满足对应成分（子集内无多面值，多成分链恒假是自然结果）
+    Array.fold(c.comps, "yes", (acc, cc) => triAnd(acc, catIs(v, cc)))
   else "unknown"
+
+// 范畴结构相等（子集判定的恒等捷径）：组合键序无关、枚举元素序无关
+catEq <- (a, b) =>
+  if (a.form != b.form) false
+  else if (a.form == "builtin") a.name == b.name
+  else if (a.form == "enum")
+    (Array.length(a.items) == Array.length(b.items)) &&
+    Array.fold(a.items, true, (ok, it) =>
+      ok && Array.fold(b.items, false, (f, jt) => f || valuesEq(it, jt)))
+  else if (a.form == "comb")
+    (Array.length(a.fields) == Array.length(b.fields)) &&
+    Array.fold(a.fields, true, (ok, f) =>
+      ok && Array.fold(b.fields, false, (fnd, g) =>
+             fnd || ((g.key == f.key) && catEq(g.cat, f.cat))))
+  else if (member(a.form, ["union", "inter", "diff"]))
+    catEq(a.lhs, b.lhs) && catEq(a.rhs, b.rhs)
+  else if (a.form == "comp") catEq(a.base, b.base)
+  else if (a.form == "func")
+    (Array.length(a.params) == Array.length(b.params)) &&
+    strArrEq(a.params, b.params, 0) && (a.ret == b.ret)
+  else if (a.form == "chain")
+    (Array.length(a.comps) == Array.length(b.comps)) && catChainEq(a.comps, b.comps, 0)
+  else false
+
+// 链式范畴逐成分相等（位置敏感：扩展顺序有语义）
+catChainEq <- (xs, ys, i) =>
+  if (i >= Array.length(xs)) true
+  else if (catEq(xs[i], ys[i])) catChainEq(xs, ys, i + 1)
+  else false
+
+// 内建范畴之间的包含表：Int/Float ⊆ Num，其余交叉一律可证不包含
+builtinSubset = (xn, yn) =>
+  if (xn == yn) "yes"
+  else if ((yn == "Num") && member(xn, ["Int", "Float"])) "yes"
+  else "no"
+
+// 枚举 ⊆ 枚举：逐成员值等匹配
+enumSubsetEnum <- (xs, ys, i) =>
+  if (i >= Array.length(xs)) "yes"
+  else if (Array.fold(ys, false, (f, jt) => f || valuesEq(xs[i], jt)))
+    enumSubsetEnum(xs, ys, i + 1)
+  else "no"
+
+// 枚举 ⊆ 其他范畴：逐项退化为 typeof(item) ⊆ y（空枚举 ⊆ 一切）
+enumSubsetCat <- (x, y) =>
+  Array.fold(x.items, "yes", (acc, it) =>
+    if (acc == "no") "no" else triAnd(acc, catSubseteq3(catOf(it), y)))
+
+// 子集判定（三值，结构包含；0x00：subseteq 保留，成分级递归随 <~ 删除而废止）。
+// func 范畴两端不可判定（参数/返回标注名的相等之外不做推断）
+catSubseteq3 <- (x, y) =>
+  if (catEq(x, y)) "yes"
+  else if (x.form == "union") triAnd(catSubseteq3(x.lhs, y), catSubseteq3(x.rhs, y))
+  else if (x.form == "inter") triOr(catSubseteq3(x.lhs, y), catSubseteq3(x.rhs, y))
+  else if (x.form == "diff")
+    (if (catSubseteq3(x.lhs, y) == "yes") "yes" else "unknown")
+  else if (x.form == "comp")
+    (if ((y.form == "builtin") && (y.name == "Anything")) "yes" else "unknown")
+  else if (x.form == "chain")
+    // 成分级（3.0 subseteq 语义）：X 自身或它的某个成分 C 满足 C ⊆ Y
+    Array.fold(x.comps, "no", (acc, cc) => triOr(acc, catSubseteq3(cc, y)))
+  else if (y.form == "union") triOr(catSubseteq3(x, y.lhs), catSubseteq3(x, y.rhs))
+  else if (y.form == "inter") triAnd(catSubseteq3(x, y.lhs), catSubseteq3(x, y.rhs))
+  else if (y.form == "diff")
+    (if (catSubseteq3(x, y.lhs) == "no") "no"
+     else if (catSubseteq3(x, y.rhs) == "yes") "no"
+     else "unknown")
+  else if (y.form == "comp") "unknown"
+  else if (x.form == "func") "unknown"
+  else if (y.form == "func") "unknown"
+  else if (y.form == "chain")
+    // 原子（内建/枚举/组合）对链：成分不可分，可证不包含（catEq 恒等已在上方）
+    "no"
+  else if ((y.form == "builtin") && (y.name == "Anything"))
+    (if (x.form == "builtin") (if (x.name == "Nothing") "no" else "yes")
+     else if (x.form == "enum")
+       (if (Array.fold(x.items, false, (f, it) => f || (it.tag == "empty"))) "no" else "yes")
+     else "yes")
+  else if ((y.form == "builtin") && (y.name == "Nothing"))
+    (if (x.form == "enum")
+       (if (Array.fold(x.items, true, (ok, it) => ok && (it.tag == "empty"))) "yes" else "no")
+     else "no")
+  else if (x.form == "enum")
+    (if (y.form == "enum") enumSubsetEnum(x.items, y.items, 0)
+     else enumSubsetCat(x, y))
+  else if ((x.form == "builtin") && (y.form == "builtin")) builtinSubset(x.name, y.name)
+  else if ((x.form == "builtin") && (y.form == "enum"))
+    // 有限内建 Bool ⊆ 枚举：true/false 都在项中才成立；其余内建对有限枚举可证不包含
+    (if ((x.name == "Bool") &&
+         Array.fold(y.items, false, (f, it) => f || valuesEq(it, opndV("1", "i1"))) &&
+         Array.fold(y.items, false, (f, it) => f || valuesEq(it, opndV("0", "i1"))))
+       "yes" else "no")
+  else if ((x.form == "comb") && (y.form == "comb"))
+    // 逐键包含：Y 的每个键在 X 中同名且子范畴 ⊆；缺键则可证不包含
+    Array.fold(y.fields, "yes", (acc, f) =>
+      if (acc == "no") "no"
+      else
+        let { g = Array.fold(x.fields, {}, (h, gf) => if (gf.key == f.key) gf else h) } in
+        if (g == {}) "no"
+        else triAnd(acc, catSubseteq3(g.cat, f.cat)))
+  else "no"
+
+// 真子集：X ⊆ Y 且 Y ⊄ X（相等或反向不可判定时保守处理）
+catSubset3 = (x, y) =>
+  let { sx = catSubseteq3(x, y) } in
+  if (sx == "no") "no"
+  else if (sx == "unknown") "unknown"
+  else
+    let { sy = catSubseteq3(y, x) } in
+    if (sy == "yes") "no" else if (sy == "no") "yes" else "unknown"
+
+arrInit <- (arr, i, acc) =>
+  if (i >= Array.length(arr) - 1) acc
+  else arrInit(arr, i + 1, acc + [arr[i]])
+
+// 组合范畴的键覆写合并（<~ 的组合面规则同 <|：rhs 覆写同名键，lhs 键序保留，新键追加）
+catMergeCombs = (l, r) =>
+  { form = "comb",
+    fields = Array.fold(r.fields, l.fields, (acc, f) =>
+      let { hit = Array.fold(acc, false, (h, g) => h || (g.key == f.key)) } in
+      if (hit) Array.map(acc, g => if (g.key == f.key) f else g)
+      else acc + [f]) }
+
+// 范畴的扩展（<~，0x00 §0x01 成分链；成员判定逐成分，subseteq 成分级）：
+// 组合面与组合面合并键；枚举面被同面整体替换；其余情形 rhs 追加为新成分
+catExtend <- (l, r) =>
+  if (l.form == "chain")
+    let { last = l.comps[Array.length(l.comps) - 1] } in
+    if ((last.form == "comb") && (r.form == "comb"))
+      { form = "chain", comps = arrInit(l.comps, 0, []) + [catMergeCombs(last, r)] }
+    else if ((last.form == "enum") && (r.form == "enum"))
+      { form = "chain", comps = arrInit(l.comps, 0, []) + [r] }
+    else { form = "chain", comps = l.comps + [r] }
+  else if ((l.form == "comb") && (r.form == "comb")) catMergeCombs(l, r)
+  else if ((l.form == "enum") && (r.form == "enum")) r
+  else { form = "chain", comps = [l, r] }
 
 // is / isnt：右侧必须为范畴；不可判定在安全区域拒绝（0x00 §0x01 三值判定）；
 // boxed 值（hval/hcomb）的可判定范畴落地为运行时检查（emitIsRt）
@@ -168,6 +307,7 @@ catDecidableRt <- c =>
   else if (member(c.form, ["union", "inter", "diff"])) catDecidableRt(c.lhs) && catDecidableRt(c.rhs)
   else if (c.form == "comp") catDecidableRt(c.base)
   else if (c.form == "comb") Array.fold(c.fields, true, (a, f) => a && catDecidableRt(f.cat))
+  else if (c.form == "chain") Array.fold(c.comps, true, (a, cc) => a && catDecidableRt(cc))
   else false
 
 // 运行时范畴判定：boxed HamValue（文本）的成员检查，产出 i1（寄存器）。
@@ -192,7 +332,16 @@ emitIsRt <- (st, hvT, c) =>
     let { nb = stEmitVal(b.st, "xor i1 " + b.name + ", 1") } in
     { st = nb.st, name = nb.name }
   else if (c.form == "comb") emitIsCombRt(st, hvT, c.fields, 0, "1")
+  else if (c.form == "chain") emitIsChainRt(st, hvT, c.comps, 0, "1")
   else { st = stEmit(st, "; ERROR: 该范畴形式无法运行时判定 " + c.form), name = "0" }
+
+// 链式范畴运行时判定：逐成分 and 累积（多面值落地前，运行时恒假也是正确结果）
+emitIsChainRt <- (st, hvT, comps, i, acc) =>
+  if (i >= Array.length(comps)) { st = st, name = acc }
+  else
+    let { r = emitIsRt(st, hvT, comps[i]) } in
+    let { a = stEmitVal(r.st, "and i1 " + acc + ", " + r.name) } in
+    emitIsChainRt(a.st, hvT, comps, i + 1, a.name)
 
 // HamValue tag 检查：Nothing=0 Int=1 Float=2 Char=3 Bool=4 String=5 Array=6
 // Num=tag1|tag2；Anything=tag≠0（{} 不属于 Anything，0x00 §0x02）
@@ -2546,6 +2695,25 @@ evalBinary = (st, envId, node) =>
                                 lhs = l.v.cat, rhs = r.v.cat }) }
      else { st = stEmit(r.st, "; ERROR: " + op + " 的操作数须为范畴（v0 集合运算仅范畴）"),
             v = emptyV })
+  else if (member(op, ["subseteq", "subset"]))
+    let { l = evalE(st, envId, node.lhs) } in
+    let { r = evalE(l.st, envId, node.rhs) } in
+    if ((l.v.tag != "cat") || (r.v.tag != "cat"))
+      { st = stEmit(r.st, "; ERROR: " + op + " 的操作数须为范畴"), v = emptyV }
+    else
+      let { res = if (op == "subseteq") catSubseteq3(l.v.cat, r.v.cat)
+                  else catSubset3(l.v.cat, r.v.cat) } in
+      if (res == "unknown")
+        if (st.usafe) { st = r.st, v = opndV("1", "i1") }
+        else { st = stEmit(r.st, "; ERROR: 不可判定的子集判定（安全区域拒绝；用 unsafe 放行）"),
+               v = emptyV }
+      else { st = r.st, v = opndV(if (res == "yes") "1" else "0", "i1") }
+  else if (op == "<~")
+    let { l = evalE(st, envId, node.lhs) } in
+    let { r = evalE(l.st, envId, node.rhs) } in
+    if ((l.v.tag != "cat") || (r.v.tag != "cat"))
+      { st = stEmit(r.st, "; ERROR: <~ 的操作数须为范畴"), v = emptyV }
+    else { st = r.st, v = catV(catExtend(l.v.cat, r.v.cat)) }
   else if (op == "<|")
     let { l = evalE(st, envId, node.lhs) } in
     let { r = evalE(l.st, envId, node.rhs) } in

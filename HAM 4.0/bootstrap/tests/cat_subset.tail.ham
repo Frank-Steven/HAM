@@ -1,0 +1,47 @@
+// 范畴代数 subseteq / subset（0x00 §0x01；<~ 已删除，纯结构包含判定）：
+// 内建包含表、枚举逐项成员、组合逐键、| & - 分配规则、typeof 贯通、
+// 不可判定的 unsafe 放行——全部编译期求值，产物行为对拍
+{ os } = import("os")
+rt = os.readFile("runtime.ham").value
+src = rt + "{ os } = import(\"os\")\n" +
+  "b1 = Int subseteq Num\n" +
+  "b2 = Num subseteq Int\n" +
+  "b3 = Int subseteq Anything\n" +
+  "b4 = Anything subseteq Int\n" +
+  "b5 = { 1, 2 } subseteq { 1, 2, 3 }\n" +
+  "b6 = { 1, 4 } subseteq { 1, 2, 3 }\n" +
+  "b7 = { 1, 2 } subseteq Int\n" +
+  "b8 = { 1, \"a\" } subseteq Int\n" +
+  "b9 = { x: Int, y: Int } subseteq { x: Int }\n" +
+  "b10 = { x: Int } subseteq { x: Int, y: Int }\n" +
+  "b11 = { x: Int } subseteq { x: Num }\n" +
+  "s1 = Int subset Num\n" +
+  "s2 = Int subset Int\n" +
+  "s3 = Num subset Int\n" +
+  "u1 = (Int | Float) subseteq Num\n" +
+  "u2 = Int subseteq (Num | String)\n" +
+  "u3 = (Int & Num) subseteq Num\n" +
+  "n1 = Nothing subseteq Int\n" +
+  "n2 = Nothing subseteq Nothing\n" +
+  "t1 = typeof(1) subseteq Int\n" +
+  "f = (x: Int) => x\n" +
+  "unsafe ud = typeof(f) subseteq Num\n" +
+  "ndxy = Num <~ { x: Int, y: Int }\n" +
+  "c1 = ndxy subseteq Num\n" +
+  "c2 = Num subseteq ndxy\n" +
+  "c3 = 1 is ndxy\n" +
+  "c4 = { x = 1, y = 2 } is ndxy\n" +
+  "e1 = 2 is ({ 1, 2, 3 } <~ { 2, 3, 4 })\n" +
+  "e2 = 1 is ({ 1, 2, 3 } <~ { 2, 3, 4 })\n" +
+  "m1 = { x = 1.5, y = 1, z = 2.5 } is ({ x: Int, y: Int } <~ { x: Float, z: Float })\n" +
+  "m2 = { x = 1, y = 1, z = 2.5 } is ({ x: Int, y: Int } <~ { x: Float, z: Float })\n" +
+  "main = os.output(" +
+  "  str(b1) + str(b2) + str(b3) + str(b4) + \" \" +" +
+  "  str(b5) + str(b6) + str(b7) + str(b8) + \" \" +" +
+  "  str(b9) + str(b10) + str(b11) + \" \" +" +
+  "  str(s1) + str(s2) + str(s3) + \" \" +" +
+  "  str(u1) + str(u2) + str(u3) + \" \" +" +
+  "  str(n1) + str(n2) + str(t1) + \" \" + str(ud) + \" \" +" +
+  "  str(c1) + str(c2) + str(c3) + str(c4) + \" \" +" +
+  "  str(e1) + str(e2) + \" \" + str(m1) + str(m2) + \"\\n\")\n"
+main = os.writeFile("/tmp/ham_boot_cat_subset.ll", compile(src, "main"))
