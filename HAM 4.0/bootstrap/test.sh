@@ -4,7 +4,7 @@
 set -u
 cd "$(dirname "$0")"
 HAMC="${1:-../HAM compiler/build/hamc}"
-MODULES="lexer.ham parser.ham emit.ham"
+MODULES="lexer.ham parser.ham cat.ham state.ham box.ham env.ham array.ham instr.ham call.ham eval.ham"
 
 fail=0
 for tail in tests/*.tail.ham; do

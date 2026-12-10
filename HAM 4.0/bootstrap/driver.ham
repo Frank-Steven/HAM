@@ -1,5 +1,5 @@
 // driver.ham —— fixpoint 驱动：readFile → compile → writeFile
-// 与 lexer.ham / parser.ham / emit.ham 拼接后：
+// 与 lexer.ham / parser.ham / 编译器模块（cat~eval）拼接后：
 //   1) seed --eval 冒烟：直接求值 main，写出 /tmp/hamc1_out.ll
 //   2) hamc₁ 组装：compile(全部拼接源码, "main") 得 IR，clang 直接链接 libc 得 hamc₁
 //      （无 runtime.c 垫片：全部 ham_* 调用已翻转 runtime.ham 的 HAM 实现）

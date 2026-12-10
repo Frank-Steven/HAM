@@ -9,7 +9,7 @@
 set -u
 cd "$(dirname "$0")"
 HAMC="${1:-../HAM compiler/build/hamc}"
-MODULES="lexer.ham parser.ham emit.ham driver.ham"
+MODULES="lexer.ham parser.ham cat.ham state.ham box.ham env.ham array.ham instr.ham call.ham eval.ham driver.ham"
 SELF=/tmp/hamc1_self.ham
 mkdir -p build
 fail=0
@@ -70,7 +70,7 @@ cat > /tmp/hamc1_input.ham <<'EOF'
 main = os.output("hello from hamc1")
 EOF
 ./build/hamc1
-# 参照物与 hamc₁ 走同一条翻转路径：seed --eval 运行 emit.ham 的 compile(rt+src)。
+# 参照物与 hamc₁ 走同一条翻转路径：seed --eval 运行编译器的 compile(rt+src)。
 # （seed 自身 --emit 的 C++ codegen 走 legacy shim 路径，与翻转产物不可文本对拍）
 cat > /tmp/hamc1_ref_tail.ham <<'EOF'
 { os } = import("os")
@@ -78,7 +78,7 @@ rt = os.readFile("runtime.ham").value
 src = rt + "{ os } = import(\"os\")\nmain = os.output(\"hello from hamc1\")\n"
 main = os.writeFile("/tmp/hamc1_ref.ll", compile(src, "main"))
 EOF
-cat lexer.ham parser.ham emit.ham /tmp/hamc1_ref_tail.ham > /tmp/hamc1_ref_gen.ham
+cat ${MODULES% driver.ham} /tmp/hamc1_ref_tail.ham > /tmp/hamc1_ref_gen.ham
 "$HAMC" /tmp/hamc1_ref_gen.ham --eval > /dev/null 2>&1
 if ! diff -q <(norm_ir /tmp/hamc1_ref.ll) <(norm_ir /tmp/hamc1_out.ll) > /dev/null; then
   echo "FAIL: hamc₁ 小程序输出与 seed --emit 不一致"
