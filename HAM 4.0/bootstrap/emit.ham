@@ -33,6 +33,9 @@ emptyV = { tag = "empty" }
 combV = items => { tag = "comb", items = items }
 nativeV = (name, capture) => { tag = "native", name = name, capture = capture }
 closV = (id, params, ret, body, env) => { tag = "clos", id = id, params = params, ret = ret, body = body, env = env }
+
+// 函数链（<| 连接的多分支函数，0x00 §0x04）：分派按数量筛选 + 范畴匹配，多命中全调用
+fchainV = branches => { tag = "fchain", branches = branches }
 hstrV = ptr => { tag = "hstr", ptr = ptr }
 harrV = (ptr, len, elem) => { tag = "harr", ptr = ptr, len = len, elem = elem }
 hvalV = text => { tag = "hval", text = text }
@@ -72,6 +75,11 @@ valuesEq = (a, b) =>
   else false
 
 // typeof：编译期已知类型 → 范畴（0x00：typeof 保留，返回值为范畴）
+catOfChain <- (branches, i, acc) =>
+  if (i >= Array.length(branches)) acc
+  else catOfChain(branches, i + 1,
+         if (i == 0) catOf(branches[0]) else catExtend(acc, catOf(branches[i])))
+
 catOf <- v =>
   if (v.tag == "opnd")
     (if (v.ty == "i64") builtinCat("Int")
@@ -87,6 +95,9 @@ catOf <- v =>
     { form = "comb", fields = Array.map(v.items, it => { key = it.key, cat = catOf(it.value) }) }
   else if (v.tag == "clos")
     { form = "func", params = Array.map(v.params, p => p.cat), ret = v.ret }
+  else if (v.tag == "fchain")
+    // 函数链的类型：各分支 func 范畴经 <~ 连成的成分链
+    catOfChain(v.branches, 0, {})
   else builtinCat("Anything")
 
 // 标量范畴判定：opnd 类型编译期必已知；编译期其他 tag 可证不属于；boxed 值不可判定
@@ -1430,11 +1441,47 @@ emitDynCmp = (st, op, xv, yv) =>
                         ", %HamValue " + bx.text + ", %HamValue " + by.text + ")") } in
     unboxFromHv(r.st, r.name, "i1")
 
+// 组合拆散的逐键运算（0x00 §0x03）：组合不作为整体参与运算，拆成逐键表达式。
+// comb ⊕ scalar 逐键分布；comb ⊕ comb 公共键运算、独有键透传；嵌套组合递归拆散。
+// 运行时组合（hcomb）暂不分布，保持原语义（0x02 子集裁剪）
+emitOpDist = (st, op, a, b) =>
+  if (member(op, ["<", ">", "<=", ">="])) emitCompare(st, op, a, b)
+  else emitArith(st, op, a, b)
+
+combDist <- (st, op, xv, yv) =>
+  if (xv.tag == "comb")
+    if (yv.tag == "comb") combDistCC(st, op, xv.items, yv.items, 0)
+    else combDistCS(st, op, xv.items, yv, 0, [])
+  else combDistSC(st, op, xv, yv.items, 0, [])
+
+combDistCS <- (st, op, items, scalar, i, acc) =>
+  if (i >= Array.length(items)) { st = st, v = combV(acc) }
+  else
+    let { e = emitOpDist(st, op, items[i].value, scalar) } in
+    combDistCS(e.st, op, items, scalar, i + 1, acc + [{ key = items[i].key, value = e.v }])
+
+combDistSC <- (st, op, scalar, items, i, acc) =>
+  if (i >= Array.length(items)) { st = st, v = combV(acc) }
+  else
+    let { e = emitOpDist(st, op, scalar, items[i].value) } in
+    combDistSC(e.st, op, scalar, items, i + 1, acc + [{ key = items[i].key, value = e.v }])
+
+combDistCC <- (st, op, xitems, yitems, i) =>
+  if (i >= Array.length(yitems)) { st = st, v = combV(xitems) }
+  else
+    let { yit = yitems[i] } in
+    let { xi = combFind(xitems, yit.key, Array.length(xitems) - 1) } in
+    if (xi == {}) combDistCC(st, op, xitems + [yit], yitems, i + 1)
+    else
+      let { e = emitOpDist(st, op, xi, yit.value) } in
+      combDistCC(e.st, op, combSet(xitems, yit.key, e.v), yitems, i + 1)
+
 emitArith = (st, op, xv, yv) =>
-  // eval 全函数语义：{} 或组合/数组参与算术得 {}（静态可判直接归约；
-  // 一侧为装箱未知值时交运行时 ham_arith 判定，不匹配同样得 {}）
+  // {} 参与算术得 {}；编译期组合按 0x00 §0x03 拆散逐键（combDist）；
+  // 一侧为装箱未知值时交运行时 ham_arith 判定，不匹配同样得 {}
   if ((xv.tag == "empty") || (yv.tag == "empty")) { st = st, v = emptyV }
-  else if (member(xv.tag, ["comb", "hcomb", "harr"]) || member(yv.tag, ["comb", "hcomb", "harr"]))
+  else if ((xv.tag == "comb") || (yv.tag == "comb")) combDist(st, op, xv, yv)
+  else if (member(xv.tag, ["hcomb", "harr"]) || member(yv.tag, ["hcomb", "harr"]))
     (if ((xv.tag == "hval") || (yv.tag == "hval")) emitDynArith(st, op, xv, yv)
      else { st = st, v = emptyV })
   else
@@ -1458,10 +1505,11 @@ cmpPred = (op, isF) =>
   else (if (isF) "one" else "ne")
 
 emitCompare = (st, op, xv, yv) =>
-  // eval 全函数语义：{} 或组合/数组参与比较得 {}（falsy）；
+  // {} 参与比较得 {}（falsy）；编译期组合按 0x00 §0x03 拆散逐键（combDist）；
   // 一侧为装箱未知值时交运行时 ham_cmp（同 tag 指针同一性/跨域 {}）
   if ((xv.tag == "empty") || (yv.tag == "empty")) { st = st, v = emptyV }
-  else if (member(xv.tag, ["comb", "hcomb", "harr"]) || member(yv.tag, ["comb", "hcomb", "harr"]))
+  else if ((xv.tag == "comb") || (yv.tag == "comb")) combDist(st, op, xv, yv)
+  else if (member(xv.tag, ["hcomb", "harr"]) || member(yv.tag, ["hcomb", "harr"]))
     (if ((xv.tag == "hval") || (yv.tag == "hval"))
        emitDynCmp(st, op, xv, yv)
      else { st = st, v = emptyV })
@@ -2199,6 +2247,38 @@ compileNewFn = (st, fn, args, opnds, sig) =>
                           funcs = fin.st.funcs + [fnText] } } in
   emitFnCall(st8, findCompiled(st8.compiled, fn.id, sig), opnds)
 
+// 值层扩展 <|：函数连成链（0x00 §0x04 多分支函数）；组合按键合并（combSet 原位替换，
+// 与 seed CombV::set 及运行时 ham_comb_override 键序语义对齐）；两侧皆原子右侧覆写
+// （多命中结果 2 <| 11 = 11）；空不覆写（{} 扩展为恒等）；多面值（值 <| 组合）子集不支持
+overrideV = (st, lv, rv) =>
+  if ((lv.tag == "clos") && (rv.tag == "clos")) { st = st, v = fchainV([lv, rv]) }
+  else if ((lv.tag == "fchain") && (rv.tag == "clos")) { st = st, v = fchainV(lv.branches + [rv]) }
+  else if ((lv.tag == "clos") && (rv.tag == "fchain")) { st = st, v = fchainV([lv] + rv.branches) }
+  else if ((lv.tag == "fchain") && (rv.tag == "fchain")) { st = st, v = fchainV(lv.branches + rv.branches) }
+  else if (rv.tag == "empty") { st = st, v = lv }
+  else if (lv.tag == "empty") { st = st, v = rv }
+  else if ((lv.tag == "comb") && (rv.tag == "comb"))
+    { st = st,
+      v = combV(Array.fold(rv.items, lv.items,
+                (acc, it) => combSet(acc, it.key, it.value))) }
+  else if (member(lv.tag, ["comb", "hcomb"]) && member(rv.tag, ["comb", "hcomb"]))
+    emitCombOverride(st, lv, rv)
+  else if ((lv.tag == "hval") || (rv.tag == "hval"))
+    // 动态覆写：任一侧形状未知，运行时按键表合并（rhs 覆写 lhs）
+    let { st1 = needRuntime(st) } in
+    let { bl = box(st1, lv) } in
+    let { br2 = box(bl.st, rv) } in
+    let { f = rtLookup(br2.st, "rtCombOverride") } in
+    if (f.ok) rtCallBoxed(f.st, f.v, [bl, br2])
+    else
+      let { ro = stEmitVal(f.st, "call %HamValue @ham_comb_override(%HamValue " + bl.text +
+                            ", %HamValue " + br2.text + ")") } in
+      { st = ro.st, v = hvalV(ro.name) }
+  else if (member(lv.tag, ["opnd", "charc", "strc", "hstr", "harr", "cat"]) &&
+           member(rv.tag, ["opnd", "charc", "strc", "hstr", "harr", "cat"]))
+    { st = st, v = rv }
+  else { st = stEmit(st, "; ERROR: seed 不支持该组合的 <| 多面值"), v = emptyV }
+
 // 值的描述符视角（phi 合并用）：与 retDescOf 同构
 vDescOf = v =>
   if (v.tag == "harr") { t = "harr", elem = v.elem }
@@ -2526,6 +2606,43 @@ finishHOF = (st, arr, args, conv, clo, elemOut, accTy) =>
       // 同上：fold 结果保持装箱（{} 传播安全）
       { st = r.st, v = hvalV(r.name) }
 
+// 函数链分支的命中判定（纯判断不发射，断言由命中后 callValue 的 checkArgCats 落地）：
+// 数量严格筛选 → 逐参范畴三值匹配；unknown 在 unsafe 或可降级运行时断言时算命中
+chainCatHit <- (st, fn, args, i) =>
+  if (i >= Array.length(args)) { st = st, hit = true }
+  else
+    let { p = fn.params[i] } in
+    if (p.cat == "") chainCatHit(st, fn, args, i + 1)
+    else
+      let { rc = resolveCatName(st, fn.env, p.cat) } in
+      let { j = catIs(args[i], rc.v.cat) } in
+      if (j == "no") { st = rc.st, hit = false }
+      else if (j == "yes") chainCatHit(rc.st, fn, args, i + 1)
+      else if (st.usafe) chainCatHit(rc.st, fn, args, i + 1)
+      else if (member(args[i].tag, ["hval", "hcomb"]) && catDecidableRt(rc.v.cat))
+        chainCatHit(rc.st, fn, args, i + 1)
+      else { st = rc.st, hit = false }
+
+chainBranchHit = (st, fn, args) =>
+  if (Array.length(fn.params) != Array.length(args)) { st = st, hit = false }
+  else chainCatHit(st, fn, args, 0)
+
+chainFilter <- (st, branches, args, i, acc) =>
+  if (i >= Array.length(branches)) { st = st, list = acc }
+  else
+    let { h = chainBranchHit(st, branches[i], args) } in
+    chainFilter(h.st, branches, args, i + 1, if (h.hit) acc + [branches[i]] else acc)
+
+// 多命中全调用，各结果按 <| 覆写规则合并（0x00 §0x04）
+chainCallAll <- (st, hits, args, i, acc) =>
+  if (i >= Array.length(hits))
+    { st = st, v = if (acc == {}) emptyV else acc }
+  else
+    let { r = callValue(st, hits[i], args) } in
+    let { m = if (acc == {}) { st = r.st, v = r.v }
+              else overrideV(r.st, acc, r.v) } in
+    chainCallAll(m.st, hits, args, i + 1, m.v)
+
 callValue = (st, fn, args) =>
   if (fn.tag == "empty") { st = st, v = emptyV }
   else if (fn.tag == "native") callNative(st, fn, args)
@@ -2545,6 +2662,11 @@ callValue = (st, fn, args) =>
                                           icallDepth = chk.st.icallDepth + 1}, fn, args) } in
          { st = r.st <| {icallAncestors = chk.st.icallAncestors,
                          icallDepth = chk.st.icallDepth}, v = r.v })
+  else if (fn.tag == "fchain")
+    let { hits = chainFilter(st, fn.branches, args, 0, []) } in
+    if (Array.length(hits.list) == 0)
+      { st = stEmit(hits.st, "; ERROR: 类型错误：函数链分派零命中（严格匹配 + 范畴匹配）"), v = emptyV }
+    else chainCallAll(hits.st, hits.list, args, 0, {})
   else { st = stEmit(st, "; ERROR: 调用非函数"), v = emptyV }
 
 // ---- 表达式求值（兼编译期建图）----
@@ -2717,27 +2839,7 @@ evalBinary = (st, envId, node) =>
   else if (op == "<|")
     let { l = evalE(st, envId, node.lhs) } in
     let { r = evalE(l.st, envId, node.rhs) } in
-    if ((l.v.tag == "comb") && (r.v.tag == "comb"))
-      // 去重合并（combSet 原位替换）：与 seed CombV::set 及运行时 ham_comb_override
-      // 的键序语义对齐——否则重复键物化后，投影首匹配（combKeyIdx/ham_comb_proj）
-      // 会读到陈旧槽位，与编译期 combFind 末匹配语义分歧
-      { st = r.st,
-        v = combV(Array.fold(r.v.items, l.v.items,
-                  (acc, it) => combSet(acc, it.key, it.value))) }
-    else if (member(l.v.tag, ["comb", "hcomb"]) && member(r.v.tag, ["comb", "hcomb"]))
-      emitCombOverride(r.st, l.v, r.v)
-    else if ((l.v.tag == "hval") || (r.v.tag == "hval"))
-      // 动态覆写：任一侧形状未知，运行时按键表合并（rhs 覆写 lhs）
-      let { st1 = needRuntime(r.st) } in
-      let { bl = box(st1, l.v) } in
-      let { br2 = box(bl.st, r.v) } in
-      let { f = rtLookup(br2.st, "rtCombOverride") } in
-      if (f.ok) rtCallBoxed(f.st, f.v, [bl, br2])
-      else
-        let { ro = stEmitVal(f.st, "call %HamValue @ham_comb_override(%HamValue " + bl.text +
-                              ", %HamValue " + br2.text + ")") } in
-        { st = ro.st, v = hvalV(ro.name) }
-    else { st = stEmit(r.st, "; ERROR: seed 不支持值 <| 组合 的多面值"), v = emptyV }
+    overrideV(r.st, l.v, r.v)
   else if (op == "|>")
     let { l = evalE(st, envId, node.lhs) } in
     let { f = evalE(l.st, envId, node.rhs) } in

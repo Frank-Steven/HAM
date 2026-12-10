@@ -229,13 +229,14 @@ parsePrimaryRaw = (toks, i) =>
   else if ((t.kind == "ident") && (t.text == "let")) parseLet(toks, i)
   else if ((t.kind == "ident") && !member(t.text, kws))
     (if (peekTok(toks, i + 1).text == "=>")
-       let { b = parseBinary(toks, i + 2, 0) } in
+       // lambda 体不吸收 <| |> <~（prec 4）及更松的算符：函数链 f <- (x: Int) => x + 1 <| (x: Num) => x + 10
+       let { b = parseBinary(toks, i + 2, 5) } in
        { i = b.i, node = { kind = "lambda", params = [{ name = t.text, cat = "", keys = [] }], ret = "", body = b.node } }
      else { i = i + 1, node = { kind = "ident", name = t.text } })
   else if (t.text == "(")
     let { lp = tryLambda(toks, i) } in
     if (lp.ok)
-      let { b = parseBinary(toks, lp.i, 0) } in
+      let { b = parseBinary(toks, lp.i, 5) } in
       { i = b.i, node = { kind = "lambda", params = lp.params, ret = lp.ret, body = b.node } }
     else
       let { j1 = skipNls(toks, i + 1) } in
@@ -248,7 +249,7 @@ parsePrimaryRaw = (toks, i) =>
   else if (t.text == "{") parseBrace(toks, i)
   else if (t.text == "[") parseArrayLit(toks, i)
   else if (t.text == "`")
-    let { e = parseBinary(toks, i + 1, 2) } in
+    let { e = parseBinary(toks, i + 1, 5) } in
     let { j2 = skipNls(toks, e.i) } in
     { i = if (peekTok(toks, j2).text == "`") j2 + 1 else j2,
       node = { kind = "lambda", params = [{ name = "_", cat = "", keys = [] }], ret = "", body = e.node } }
