@@ -352,10 +352,17 @@ evalNot = <function>
 evalNeg = <function>
 emitDynProj = <function>
 evalProject = <function>
+os = { output = <native>, input = <native>, inputInt = <native>, random = <native>, readFile = <native>, writeFile = <native>, value = {} }
+strLastSlash = <function>
+strTakeN = <function>
+dirNameOf = <function>
+joinPath = <function>
+endsHam = <function>
+expandImport = <function>
+expandDecls = <function>
 runCompile = <function>
 compile = <function>
 assemble = <function>
-os = { output = <native>, input = <native>, inputInt = <native>, random = <native>, readFile = <native>, writeFile = <native>, value = {} }
 src1 = "arr = [1, 2, 3] + [4]
 fst = arr[0]
 add = ({ a, b }) => a + b

@@ -1,0 +1,2 @@
+// import_mod 测试的辅助模块：经顶层 import 声明并入
+helper = "from-helper"

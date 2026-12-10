@@ -1,8 +1,8 @@
+import("../compiler.ham")
 // 测试主体：嵌套描述符——组合数组元素跨函数边界按键投影（st.envs[i].items[k] 模式）
 
 { os } = import("os")
-rt = os.readFile("runtime.ham").value
-src = rt + "{ os } = import(\"os\")\nn = os.inputInt\nst = { envs = [{ id = 0, items = [n.value, 20, 30], parent = 0 - 1 }], counter = 0 }\nthird = (t, i: Int) -> Int => t.envs[i].items[2]\nmain = os.output(third(st, n.value - n.value))\n"
+src = "{ os } = import(\"os\")\nn = os.inputInt\nst = { envs = [{ id = 0, items = [n.value, 20, 30], parent = 0 - 1 }], counter = 0 }\nthird = (t, i: Int) -> Int => t.envs[i].items[2]\nmain = os.output(third(st, n.value - n.value))\n"
 ir = compile(src, "main")
 ok = Array.length(ir) > 100
 main = os.writeFile("/tmp/ham_boot_emit_nest.ll", ir)

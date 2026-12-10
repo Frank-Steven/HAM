@@ -129,6 +129,19 @@ ast::Decl Parser::parseDecl() {
   decl.line = peek().line;
   decl.col = peek().col;
 
+  if (at(TokenKind::Ident) && peek().text == "import" &&
+      peek(1).kind == TokenKind::LParen && peek(2).kind == TokenKind::String &&
+      peek(3).kind == TokenKind::RParen) {
+    // 顶层 import 声明：include 语义，求值/发射前由 main.cpp 展开
+    if (decl.isUnsafe) fail("unsafe 不能修饰 import 声明");
+    take();
+    take();
+    decl.isImport = true;
+    decl.name = take().text;
+    take();
+    return decl;
+  }
+
   if (at(TokenKind::LBrace)) {
     // 提取声明：{x, y} = comb
     take();

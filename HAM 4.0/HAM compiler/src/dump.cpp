@@ -234,6 +234,10 @@ void printValue(const V& v, std::ostream& os) {
 
 void dumpProgram(const ast::Program& prog, std::ostream& os) {
   for (const auto& d : prog.decls) {
+    if (d.isImport) {
+      os << "import(\"" << d.name << "\")\n";
+      continue;
+    }
     os << (d.isUnsafe ? "unsafe " : "");
     if (!d.pattern.empty()) {
       os << "{";

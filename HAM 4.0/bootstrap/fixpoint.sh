@@ -1,23 +1,21 @@
 #!/usr/bin/env bash
 # fixpoint 流水线：hamc₁ 组装与对拍
-#   阶段A（外部完成）：seed --eval 运行 driver，自编译 → /tmp/hamc1_out.ll
+#   阶段A：seed --eval driver.ham（import 声明由 seed 展开），driver 读
+#          /tmp/hamc1_input.ham（内容为 import("./driver.ham") 转发行）自编译
 #   阶段B：clang 链接 libc 得 hamc₁（build/hamc1）——无 runtime.c 垫片，
-#           全部 ham_* 调用翻转 runtime.ham 的 HAM 实现（driver 编译前前置）
-#   阶段C：hamc₁ 编译小程序，与 seed --emit 的输出对拍
-#   阶段D：hamc₁ 编译自身源码 → /tmp/hamc2_out.ll，与 hamc₁ 的产出对拍（fixpoint）
+#           全部 ham_* 调用翻转 runtime.ham 的 HAM 实现（compile 自动并入）
+#   阶段C：hamc₁ 编译小程序，与参照物（seed --eval 同源码编译）对拍
+#   阶段D：hamc₁ 编译自身源码 → fixpoint 对拍闭合
 # 用法: fixpoint.sh [hamc 路径]（默认 ../HAM compiler/build/hamc）
 set -u
 cd "$(dirname "$0")"
 HAMC="${1:-../HAM compiler/build/hamc}"
-MODULES="lexer.ham parser.ham cat.ham state.ham box.ham env.ham array.ham instr.ham call.ham eval.ham driver.ham"
-SELF=/tmp/hamc1_self.ham
 mkdir -p build
 fail=0
 
 # ---- 阶段A：seed 自编译（85KB 源，需数十秒）----
-cat $MODULES > "$SELF"
-cat $MODULES > /tmp/hamc1_input.ham
-"$HAMC" "$SELF" --eval > /dev/null 2>&1
+echo 'import("./driver.ham")' > /tmp/hamc1_input.ham
+"$HAMC" driver.ham --eval > /dev/null 2>&1
 if [ ! -f /tmp/hamc1_out.ll ]; then
   echo "FAIL: seed 自编译未产出 /tmp/hamc1_out.ll"
   exit 1
@@ -39,7 +37,7 @@ case "$(uname -s)" in
   Darwin) STACKFLAG="-Wl,-stack_size,0x20000000" ;;
   *)      STACKFLAG="-Wl,-zstack-size=536870912" ;;
 esac
-err=$(clang -Wno-override-module $STACKFLAG /tmp/hamc1_out.ll -o build/hamc1 2>&1)
+err=$(clang -Wno-override-module "$STACKFLAG" /tmp/hamc1_out.ll -o build/hamc1 2>&1)
 if [ $? -ne 0 ]; then
   echo "FAIL: hamc₁ 链接失败"
   echo "$err"
@@ -70,18 +68,16 @@ cat > /tmp/hamc1_input.ham <<'EOF'
 main = os.output("hello from hamc1")
 EOF
 ./build/hamc1
-# 参照物与 hamc₁ 走同一条翻转路径：seed --eval 运行编译器的 compile(rt+src)。
+# 参照物与 hamc₁ 走同一条翻转路径：seed --eval 运行编译器的 compile(src)
 # （seed 自身 --emit 的 C++ codegen 走 legacy shim 路径，与翻转产物不可文本对拍）
-cat > /tmp/hamc1_ref_tail.ham <<'EOF'
-{ os } = import("os")
-rt = os.readFile("runtime.ham").value
-src = rt + "{ os } = import(\"os\")\nmain = os.output(\"hello from hamc1\")\n"
+cat > build/ref_tail.ham <<'EOF'
+import("../compiler.ham")
+src = "{ os } = import(\"os\")\nmain = os.output(\"hello from hamc1\")\n"
 main = os.writeFile("/tmp/hamc1_ref.ll", compile(src, "main"))
 EOF
-cat ${MODULES% driver.ham} /tmp/hamc1_ref_tail.ham > /tmp/hamc1_ref_gen.ham
-"$HAMC" /tmp/hamc1_ref_gen.ham --eval > /dev/null 2>&1
+"$HAMC" build/ref_tail.ham --eval > /dev/null 2>&1
 if ! diff -q <(norm_ir /tmp/hamc1_ref.ll) <(norm_ir /tmp/hamc1_out.ll) > /dev/null; then
-  echo "FAIL: hamc₁ 小程序输出与 seed --emit 不一致"
+  echo "FAIL: hamc₁ 小程序输出与参照物不一致"
   diff <(norm_ir /tmp/hamc1_ref.ll) <(norm_ir /tmp/hamc1_out.ll) | head -20
   fail=1
 else
@@ -89,10 +85,9 @@ else
 fi
 
 # ---- 阶段D：fixpoint——hamc₁ 编译自身，与 seed 产出对拍 ----
-cat $MODULES > /tmp/hamc1_input.ham
+echo 'import("./driver.ham")' > /tmp/hamc1_input.ham
 ./build/hamc1
 cp /tmp/hamc1_out.ll /tmp/hamc2_out.ll
-cat $MODULES > /tmp/hamc1_input.ham
 if ! diff -q /tmp/hamc2_out.ll /tmp/hamc1_seed_out.ll > /dev/null; then
   echo "FAIL: hamc₁ 自编译输出与 seed 自编译输出不一致（fixpoint 未闭合）"
   diff /tmp/hamc1_seed_out.ll /tmp/hamc2_out.ll | head -20

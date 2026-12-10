@@ -1,8 +1,8 @@
+import("../compiler.ham")
 // 范畴代数错误模型：不可判定子集判定安全拒绝 / subseteq、<~ 操作数非范畴
 // golden 锁定 IR 中的 ERROR 注释
 { os } = import("os")
-rt = os.readFile("runtime.ham").value
-src = rt + "f = (x: Int) => x\n" +
+src = "f = (x: Int) => x\n" +
   "bad1 = typeof(f) subseteq Num\n" +
   "bad2 = Int subseteq 1\n" +
   "bad3 = 1 <~ Int\n" +

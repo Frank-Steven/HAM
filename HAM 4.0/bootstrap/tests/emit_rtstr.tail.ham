@@ -1,9 +1,9 @@
+import("../compiler.ham")
 // runtime-in-unit 对拍：运行时全面翻转 runtime.ham（HAM 实现）
 // 覆盖：分配容器 / 动态分派 / 神谕（input/inputInt/output 浮点 %f）/
 //       str 格式化（%g 科学计数法与小定点、Bool/Char 经 rtStrOf）
 { os } = import("os")
-rt = os.readFile("runtime.ham").value
-src = rt + "{ os } = import(\"os\")\n" +
+src = "{ os } = import(\"os\")\n" +
   "put = (c: Char) -> String => \"c:\" + c\n" +
   "pick = p => p.x + p.y\n" +
   "ov = [{ a = 1 }][0] <| { b = 2 }\n" +

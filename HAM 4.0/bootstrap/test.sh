@@ -1,20 +1,17 @@
 #!/usr/bin/env bash
-# bootstrap 阶段一测试：库文件（lexer/parser/emit）与 tests/*.tail.ham 拼接后跑 hamc --eval，diff golden
+# bootstrap 回归测试：tests/*.tail.ham 自带 import("../compiler.ham") 声明，
+# seed --eval 直接求值，diff golden；编译类用例再经 clang 链接产物对拍 runout
 # 用法: test.sh [hamc 路径]（默认 ../HAM compiler/build/hamc）
 set -u
 cd "$(dirname "$0")"
 HAMC="${1:-../HAM compiler/build/hamc}"
-MODULES="lexer.ham parser.ham cat.ham state.ham box.ham env.ham array.ham instr.ham call.ham eval.ham"
 
 fail=0
 for tail in tests/*.tail.ham; do
   name=$(basename "$tail" .tail.ham)
   golden="tests/$name.golden"
-  tmp=$(mktemp /tmp/ham_bootstrap_XXXXXX.ham)
-  cat $MODULES "$tail" > "$tmp"
-  out=$("$HAMC" "$tmp" --eval 2>&1)
+  out=$("$HAMC" "$tail" --eval 2>&1)
   code=$?
-  rm -f "$tmp"
   if [ "$code" -ne 0 ]; then
     echo "FAIL(exit $code): $name"
     echo "$out"

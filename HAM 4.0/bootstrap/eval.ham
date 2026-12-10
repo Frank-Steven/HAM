@@ -388,10 +388,65 @@ evalProject = (st, obj, key) =>
   // eval 全函数语义：非组合投影得 {}（Int/String 等无键可投）
   else { st = st, v = emptyV }
 
+// ---- 顶层 import 声明展开（include 语义，0x02 §模块）----
+
+// 展开以编译期 readFile 神谕解析（本绑定使本文件自包含；与驱动/测试尾的同名
+// 绑定等价，惰性环境下重复绑定无害）
+{ os } = import("os")
+
+// 路径工具：相对路径相对引入文件所在目录解析；记忆键为拼接后的路径字符串
+strLastSlash <- (s, i, acc) =>
+  if (i >= Array.length(s)) acc
+  else strLastSlash(s, i + 1, if (s[i] == '/') i else acc)
+
+strTakeN <- (s, n, i, acc) =>
+  if (i >= n) acc else strTakeN(s, n, i + 1, acc + s[i])
+
+dirNameOf = s =>
+  let { l = strLastSlash(s, 0, 0 - 1) } in
+  if (l < 0) "" else strTakeN(s, l, 0, "")
+
+joinPath = (dir, p) =>
+  if ((dir == "") || (p[0] == '/')) p else dir + "/" + p
+
+endsHam = s =>
+  let { n = Array.length(s) } in
+  if (n < 4) false
+  else (s[n - 4] == '.') && (s[n - 3] == 'h') && (s[n - 2] == 'a') && (s[n - 1] == 'm')
+
+// DFS 前序拼接；seen 记忆化去重（环按已见跳过，惰性绑定下不影响正确性）；
+// 文件读取失败 / 非 .ham 路径 → 类型错误注释
+expandImport = (st, path, dir, seen) =>
+  let { full = joinPath(dir, path) } in
+  if (member(full, seen)) { st = st, decls = [], seen = seen }
+  else if (!endsHam(path))
+    { st = stEmit(st, "; ERROR: 顶层 import 声明须为 .ham 文件路径: " + path +
+                     "（神谕模块用绑定形式 { os } = import(\"os\")）"),
+      decls = [], seen = seen }
+  else
+    // f 是神谕令牌组合，成功时 f.value 为文件内容字符串、失败为 {}
+    // （f == {} 不成立：非空组合与 {} 判等为 {}，会被 truthy 当假而漏检）
+    let { f = os.readFile(full) } in
+    if (f.value == {})
+      { st = stEmit(st, "; ERROR: 无法打开模块文件 " + full), decls = [], seen = seen + [full] }
+    else
+      let { prog = parse(tokenize(f.value)) } in
+      expandDecls(st, prog.decls, dirNameOf(full), seen + [full], [], 0)
+
+expandDecls <- (st, decls, dir, seen, acc, i) =>
+  if (i >= Array.length(decls)) { st = st, decls = acc, seen = seen }
+  else if (decls[i].kind == "importdecl")
+    let { e = expandImport(st, decls[i].path, dir, seen) } in
+    expandDecls(e.st, decls, dir, e.seen, acc + e.decls, i + 1)
+  else expandDecls(st, decls, dir, seen, acc + [decls[i]], i + 1)
+
 // ---- 入口与组装 ----
 
 runCompile = (st, prog, ent) =>
-  let { st1 = st <| { lazy = prog.decls } } in
+  // runtime.ham 自动并入（编译只需指定入口 monad 表达式），与用户声明共用去重表
+  let { rt = expandImport(st, "runtime.ham", "", []) } in
+  let { ex = expandDecls(rt.st, prog.decls, "", rt.seen, [], 0) } in
+  let { st1 = ex.st <| { lazy = rt.decls + ex.decls } } in
   // 根环境内建：import（神谕入口）、str/code/typeof 纯内建、Array 组合
   let { st2 = envDefine(st1, 0, "import", nativeV("import", {})) } in
   let { stA = envDefine(st2, 0, "str", nativeV("str", {})) } in

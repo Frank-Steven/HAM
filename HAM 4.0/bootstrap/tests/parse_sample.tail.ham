@@ -1,3 +1,4 @@
+import("../compiler.ham")
 // 测试主体（拼在 parser.ham 之后）：对一段 seed 源码做 词法+语法 分析，打印 S 表达式 AST
 
 { os } = import("os")

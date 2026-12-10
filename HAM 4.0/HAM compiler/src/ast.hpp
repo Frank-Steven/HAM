@@ -84,10 +84,11 @@ inline P make(Node n, std::size_t line = 0, std::size_t col = 0) {
 }
 
 struct Decl {
-  std::string name;                 // 提取声明 {x, y} = comb 时为空
+  std::string name;                 // 提取声明 {x, y} = comb 时为空；import 声明存模块路径
   std::vector<std::string> pattern; // 提取声明的键
   bool recursive = false;           // <-
   bool isUnsafe = false;            // unsafe 前缀
+  bool isImport = false;            // 顶层 import("./x.ham") 声明（include 语义，求值前展开）
   P value;
   std::size_t line = 0;
   std::size_t col = 0;

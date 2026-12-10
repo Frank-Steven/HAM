@@ -1,9 +1,9 @@
+import("../compiler.ham")
 // 参数包错误模型（0x00 §0x02/§0x04）：参数包标注暂不支持；固定实参不足 →
 // 参数数量不匹配；spread 非数组；非参数包函数接受编译期不可知长度的 spread。
 // golden 锁定 IR 中的 ERROR 注释
 { os } = import("os")
-rt = os.readFile("runtime.ham").value
-src = rt + "{ os } = import(\"os\")\n" +
+src = "{ os } = import(\"os\")\n" +
   "bad1 <- (...rest: Int) => 1\n" +
   "p <- (x, ...rest) => x\n" +
   "bad2 = p()\n" +

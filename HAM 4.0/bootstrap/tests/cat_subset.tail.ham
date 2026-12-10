@@ -1,9 +1,9 @@
+import("../compiler.ham")
 // 范畴代数 subseteq / subset（0x00 §0x01；<~ 已删除，纯结构包含判定）：
 // 内建包含表、枚举逐项成员、组合逐键、| & - 分配规则、typeof 贯通、
 // 不可判定的 unsafe 放行——全部编译期求值，产物行为对拍
 { os } = import("os")
-rt = os.readFile("runtime.ham").value
-src = rt + "{ os } = import(\"os\")\n" +
+src = "{ os } = import(\"os\")\n" +
   "b1 = Int subseteq Num\n" +
   "b2 = Num subseteq Int\n" +
   "b3 = Int subseteq Anything\n" +

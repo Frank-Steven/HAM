@@ -8,6 +8,7 @@
 #include <fstream>
 #include <pthread.h>
 #include <iostream>
+#include <set>
 #include <sstream>
 #include <string>
 #include <variant>
@@ -20,6 +21,41 @@ std::string readFile(const std::string& path) {
   std::ostringstream ss;
   ss << in.rdbuf();
   return ss.str();
+}
+
+// 顶层 import 声明展开（include 语义，0x02）：DFS 前序拼接，按拼接路径
+// 字符串记忆化去重；相对路径相对引入文件所在目录解析
+std::string dirName(const std::string& p) {
+  auto pos = p.find_last_of('/');
+  return pos == std::string::npos ? "" : p.substr(0, pos);
+}
+
+std::string joinPath(const std::string& dir, const std::string& p) {
+  if (dir.empty() || p.front() == '/') return p;
+  return dir + "/" + p;
+}
+
+ham::ast::Program expandProgram(ham::ast::Program prog, const std::string& dir,
+                                std::set<std::string>& seen) {
+  ham::ast::Program out;
+  for (auto& d : prog.decls) {
+    if (!d.isImport) {
+      out.decls.push_back(std::move(d));
+      continue;
+    }
+    if (d.name.size() < 4 || d.name.compare(d.name.size() - 4, 4, ".ham") != 0)
+      throw ham::CompileError(
+          "顶层 import 声明须为 .ham 文件路径: " + d.name +
+          "（神谕模块用绑定形式 { os } = import(\"os\")）");
+    std::string full = joinPath(dir, d.name);
+    if (seen.count(full)) continue;
+    seen.insert(full);
+    ham::Lexer lex(readFile(full));
+    auto sub = ham::Parser(lex.tokenize()).parseProgram();
+    sub = expandProgram(std::move(sub), dirName(full), seen);
+    for (auto& sd : sub.decls) out.decls.push_back(std::move(sd));
+  }
+  return out;
 }
 
 void printUsage(const char* argv0) {
@@ -79,6 +115,8 @@ int realMain(int argc, char** argv) {
       return 0;
     }
     if (mode == "--eval") {
+      std::set<std::string> seen;
+      prog = expandProgram(std::move(prog), dirName(path), seen);
       ham::Evaluator ev;
       auto result = ev.evalProgram(prog);
       if (auto* c = std::get_if<ham::CombV>(&result->v)) {
@@ -92,6 +130,8 @@ int realMain(int argc, char** argv) {
     }
 
     if (!emitPath.empty() || !exePath.empty()) {
+      std::set<std::string> seen;
+      prog = expandProgram(std::move(prog), dirName(path), seen);
       ham::IrBuilder ir;
       ham::Evaluator ev;
       ev.emitProgram(prog, entry, ir);

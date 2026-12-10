@@ -1,3 +1,4 @@
+import("../compiler.ham")
 // 测试主体（拼在 lexer.ham 之后）：os.readFile 读入真实源文件并分词
 
 showTok = t =>

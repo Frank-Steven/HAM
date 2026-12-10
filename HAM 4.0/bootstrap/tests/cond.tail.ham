@@ -1,11 +1,11 @@
+import("../compiler.ham")
 // 条件范畴 {...| f} 与终止性模式匹配（0x00 §0x01）：
 // - 定义域标注的判出语义（"s" is Even 编译期为假，不是类型错误）
 // - 可证终止谓词的运行时判定：无自引用（Even）、倒计时递归（down）、
 //   参数包尾递归（pa）；字面量与符号值都降级为运行时判定
 // - 嵌套：union 成分（Even | Dn）、组合字段（{ x: Even }）；isnt 取反
 { os } = import("os")
-rt = os.readFile("runtime.ham").value
-src = rt + "{ os } = import(\"os\")\n" +
+src = "{ os } = import(\"os\")\n" +
   "Even = {...| (x: Int) -> Bool => x % 2 == 0 }\n" +
   "a = 4 is Even\n" +
   "b = 5 is Even\n" +

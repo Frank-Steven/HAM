@@ -316,6 +316,8 @@ callNative = (st, f, args) =>
        { st = st, v = combV([{ key = "os", value = osToken() }]) }
      else if ((Array.length(args) == 1) && (args[0].tag == "strc") && (args[0].v == "unsafe"))
        { st = st, v = combV([{ key = "u", value = unsafeToken() }]) }
+     else if ((Array.length(args) == 1) && (args[0].tag == "strc") && endsHam(args[0].v))
+       { st = stEmit(st, "; ERROR: 文件模块须以顶层 import 声明引入（表达式位置的文件 import 未落地）"), v = emptyV }
      else { st = stEmit(st, "; ERROR: 未知模块或 import 参数不是字符串"), v = emptyV })
   else if (f.name == "output")
     let { r = emitPrint(st, args[0]) } in { st = r.st, v = advanceToken(f.capture, emptyV) }

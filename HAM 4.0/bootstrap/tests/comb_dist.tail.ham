@@ -1,8 +1,8 @@
+import("../compiler.ham")
 // 组合拆散逐键运算（0x00 §0x03）：comb ⊕ scalar 逐键分布、comb ⊕ comb
 // 公共键运算独有键透传、嵌套组合递归拆散、关系比较逐键得 Bool 组合
 { os } = import("os")
-rt = os.readFile("runtime.ham").value
-src = rt + "{ os } = import(\"os\")\n" +
+src = "{ os } = import(\"os\")\n" +
   "c = { x = 1, y = 2 } + 3\n" +
   "d = 10 - { x = 1, y = 2 }\n" +
   "e = { x = 1, y = 2 } + { x = 10, z = 5 }\n" +
