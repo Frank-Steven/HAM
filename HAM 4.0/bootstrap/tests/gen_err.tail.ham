@@ -1,0 +1,14 @@
+// 泛型错误模型（0x00 §0x05）：同一类型参数推断出不同范畴 → 模式匹配失败；
+// 推断范畴不满足声明约束 → 类型错误；泛型返回标注暂不支持；
+// <> 中定义具体类型（<T = Int>）为语法错误。golden 锁定 IR 中的 ERROR 注释
+{ os } = import("os")
+rt = os.readFile("runtime.ham").value
+src = rt + "{ os } = import(\"os\")\n" +
+  "add2 = <T: Num>(x: T, y: T) -> Num => x + y\n" +
+  "bad1 = add2(1, 1.5)\n" +
+  "bad2 = add2(\"a\", \"b\")\n" +
+  "bad3 = add2(1, \"s\")\n" +
+  "badret = <T: Num>(x: T) -> T => x\n" +
+  "baddef = <T = Int>(x: T) => x\n" +
+  "main = { a = bad1, b = bad2, c = bad3, d = badret, e = baddef }\n"
+main = os.output(compile(src, "main"))

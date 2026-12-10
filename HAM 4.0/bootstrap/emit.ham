@@ -32,7 +32,7 @@ charcV = c => { tag = "charc", c = c }
 emptyV = { tag = "empty" }
 combV = items => { tag = "comb", items = items }
 nativeV = (name, capture) => { tag = "native", name = name, capture = capture }
-closV = (id, params, ret, body, env) => { tag = "clos", id = id, params = params, ret = ret, body = body, env = env }
+closV = (id, params, ret, body, env, gen) => { tag = "clos", id = id, params = params, ret = ret, body = body, env = env, gen = gen }
 
 // 函数链（<| 连接的多分支函数，0x00 §0x04）：分派按数量筛选 + 范畴匹配，多命中全调用
 fchainV = branches => { tag = "fchain", branches = branches }
@@ -410,29 +410,41 @@ emitCatAssert = (st, checkName, msg) =>
 // 实参 vs 形参范畴标注的编译期检查（0x00 §0x02 错误模型：类型错误是唯一报错）。
 // 可证不属于 → 类型错误；不可判定 → 安全区域拒绝 / unsafe 放行 /
 // boxed 且可运行时判定 → 降级为运行时断言；无标注形参跳过
-checkArgCats <- (st, fn, args, i) =>
+checkArgCats <- (st, fn, args, i, binds) =>
   if (i >= Array.length(args)) { st = st, failed = false }
   else
     let { p = fn.params[i] } in
-    if (p.cat == "") checkArgCats(st, fn, args, i + 1)
+    if (p.cat == "") checkArgCats(st, fn, args, i + 1, binds)
     else
-      let { rc = resolveCatName(st, fn.env, p.cat) } in
-      let { r = catIs(args[i], rc.v.cat) } in
-      if (r == "no")
-        { st = stEmit(rc.st, "; ERROR: 类型不匹配：第 " + str(i + 1) +
-                            " 个实参不属于范畴 " + p.cat), failed = true }
-      else if (r == "unknown")
-        if (st.usafe) checkArgCats(rc.st, fn, args, i + 1)
-        else if (member(args[i].tag, ["hval", "hcomb"]) && catDecidableRt(rc.v.cat))
-          let { b = box(rc.st, args[i]) } in
-          let { c = emitIsRt(b.st, b.text, rc.v.cat) } in
-          let { a = emitCatAssert(c.st, c.name,
-                     "类型不匹配：第 " + str(i + 1) + " 个实参不属于范畴 " + p.cat) } in
-          checkArgCats(a, fn, args, i + 1)
-        else { st = stEmit(rc.st,
-                  "; ERROR: 不可判定的实参范畴判定（安全区域拒绝；用 unsafe 放行）"),
-               failed = true }
-      else checkArgCats(rc.st, fn, args, i + 1)
+      let { gb = genBindsLookup(binds, p.cat, 0) } in
+      if (gb != {})
+        // 泛型形参：直接用推断绑定判定（模式匹配的等型要求已由 inferGen 保证）
+        let { r = catIs(args[i], gb.cat) } in
+        if (r == "no")
+          { st = stEmit(st, "; ERROR: 类型不匹配：第 " + str(i + 1) +
+                            " 个实参不属于泛型绑定 " + p.cat), failed = true }
+        else checkArgCats(st, fn, args, i + 1, binds)
+      else if (member(p.cat, Array.map(fn.gen, g => g.name)))
+        // 未绑定的泛型形参（实参全动态）：约束断言已由 checkGenCons 落地
+        checkArgCats(st, fn, args, i + 1, binds)
+      else
+        let { rc = resolveCatName(st, fn.env, p.cat) } in
+        let { r = catIs(args[i], rc.v.cat) } in
+        if (r == "no")
+          { st = stEmit(rc.st, "; ERROR: 类型不匹配：第 " + str(i + 1) +
+                              " 个实参不属于范畴 " + p.cat), failed = true }
+        else if (r == "unknown")
+          if (st.usafe) checkArgCats(rc.st, fn, args, i + 1, binds)
+          else if (member(args[i].tag, ["hval", "hcomb"]) && catDecidableRt(rc.v.cat))
+            let { b = box(rc.st, args[i]) } in
+            let { c = emitIsRt(b.st, b.text, rc.v.cat) } in
+            let { a = emitCatAssert(c.st, c.name,
+                       "类型不匹配：第 " + str(i + 1) + " 个实参不属于范畴 " + p.cat) } in
+            checkArgCats(a, fn, args, i + 1, binds)
+          else { st = stEmit(rc.st,
+                    "; ERROR: 不可判定的实参范畴判定（安全区域拒绝；用 unsafe 放行）"),
+                 failed = true }
+        else checkArgCats(rc.st, fn, args, i + 1, binds)
 
 // 标注中的范畴名：完整走 ident 求值（内建注册表 → env → lazy 声明），再验证确为范畴
 resolveCatName = (st, envId, name) =>
@@ -1342,7 +1354,7 @@ lazySlotSrc = (st, envId, node) =>
     let { b = box(e.st, e.v) } in { st = b.st, text = b.text, ty = vElemTy(e.v) }
   else
     let { st0 = st <| { cloCounter = st.cloCounter + 1 } } in
-    let { fn = closV(st0.cloCounter, [], "", node, envId) } in
+    let { fn = closV(st0.cloCounter, [], "", node, envId, []) } in
     let { cc = compileClosureFn(st0, fn, "thunk", "", "") } in
     let { t = buildThunk(cc.st, cc.name, cc.caps) } in
     let { b = boxPtr(t.st, t.text, 9) } in
@@ -2610,28 +2622,46 @@ finishHOF = (st, arr, args, conv, clo, elemOut, accTy) =>
 // 函数链分支的命中判定（纯判断不发射，断言由命中后 callValue 的 checkArgCats 落地）：
 // 数量严格筛选（参数包分支放宽为 ≥ 固定形参数）→ 逐参范畴三值匹配；
 // unknown 在 unsafe 或可降级运行时断言时算命中
-chainCatHit <- (st, fn, args, i) =>
+chainCatHit <- (st, fn, args, i, binds) =>
   let { n = if (isPackFn(fn)) Array.length(fn.params) - 1 else Array.length(args) } in
   if (i >= n) { st = st, hit = true }
   else
     let { p = fn.params[i] } in
-    if (p.cat == "") chainCatHit(st, fn, args, i + 1)
+    if (p.cat == "") chainCatHit(st, fn, args, i + 1, binds)
     else
-      let { rc = resolveCatName(st, fn.env, p.cat) } in
-      let { j = catIs(args[i], rc.v.cat) } in
-      if (j == "no") { st = rc.st, hit = false }
-      else if (j == "yes") chainCatHit(rc.st, fn, args, i + 1)
-      else if (st.usafe) chainCatHit(rc.st, fn, args, i + 1)
-      else if (member(args[i].tag, ["hval", "hcomb"]) && catDecidableRt(rc.v.cat))
-        chainCatHit(rc.st, fn, args, i + 1)
-      else { st = rc.st, hit = false }
+      let { gb = genBindsLookup(binds, p.cat, 0) } in
+      if (gb != {})
+        // 泛型形参：按推断绑定判定（等型要求已由 inferGen 筛选）
+        let { j = catIs(args[i], gb.cat) } in
+        if (j == "no") { st = st, hit = false }
+        else chainCatHit(st, fn, args, i + 1, binds)
+      else if (member(p.cat, Array.map(fn.gen, g => g.name)))
+        chainCatHit(st, fn, args, i + 1, binds)
+      else
+        let { rc = resolveCatName(st, fn.env, p.cat) } in
+        let { j = catIs(args[i], rc.v.cat) } in
+        if (j == "no") { st = rc.st, hit = false }
+        else if (j == "yes") chainCatHit(rc.st, fn, args, i + 1, binds)
+        else if (st.usafe) chainCatHit(rc.st, fn, args, i + 1, binds)
+        else if (member(args[i].tag, ["hval", "hcomb"]) && catDecidableRt(rc.v.cat))
+          chainCatHit(rc.st, fn, args, i + 1, binds)
+        else { st = rc.st, hit = false }
 
 chainBranchHit = (st, fn, args) =>
   if (isPackFn(fn))
     (if (Array.length(args) < Array.length(fn.params) - 1) { st = st, hit = false }
-     else chainCatHit(st, fn, args, 0))
+     else chainBranchGenHit(st, fn, args))
   else if (Array.length(fn.params) != Array.length(args)) { st = st, hit = false }
-  else chainCatHit(st, fn, args, 0)
+  else chainBranchGenHit(st, fn, args)
+
+// 数量筛选过后：泛型模式匹配（不命中只筛掉不报错）+ 逐参范畴判定
+chainBranchGenHit = (st, fn, args) =>
+  let { gi = inferGen(st, fn.gen, fn, args, 0, []) } in
+  if (!gi.ok) { st = gi.st, hit = false }
+  else
+    let { gc = checkGenCons(gi.st, fn.gen, gi.binds, fn, args, 0, true) } in
+    if (!gc.ok) { st = gc.st, hit = false }
+    else chainCatHit(gc.st, fn, args, 0, gi.binds)
 
 chainFilter <- (st, branches, args, i, acc) =>
   if (i >= Array.length(branches)) { st = st, list = acc }
@@ -2722,9 +2752,89 @@ extractFixed <- (st, arrV, n, i, acc) =>
     let { r = emitArrayAt(st, arrV, opndV(str(i), "i64")) } in
     extractFixed(r.st, arrV, n, i + 1, acc + [r.v])
 
+// ---- 泛型 <T: C> 模式匹配（0x00 §0x05）----
+
+isAnythingCat = c => (c.form == "builtin") && (c.name == "Anything")
+
+genBindsLookup <- (binds, name, i) =>
+  if (i >= Array.length(binds)) {}
+  else if (binds[i].name == name) binds[i]
+  else genBindsLookup(binds, name, i + 1)
+
+// 泛型模式匹配（纯判断不发射）：从首个类型可知的同标注实参推断类型参数绑定；
+// 动态实参（catOf 得 Anything）不贡献信息；两个已知实参同标注不同型 → 匹配失败
+inferGen <- (st, gens, fn, args, i, binds) =>
+  if (i >= Array.length(fn.params)) { st = st, binds = binds, ok = true }
+  else
+    let { p = fn.params[i] } in
+    if (!member(p.cat, Array.map(gens, g => g.name))) inferGen(st, gens, fn, args, i + 1, binds)
+    else
+      let { t = catOf(args[i]) } in
+      let { b = genBindsLookup(binds, p.cat, 0) } in
+      if (isAnythingCat(t)) inferGen(st, gens, fn, args, i + 1, binds)
+      else if (b == {}) inferGen(st, gens, fn, args, i + 1, binds + [{ name = p.cat, cat = t }])
+      else if (catEq(b.cat, t)) inferGen(st, gens, fn, args, i + 1, binds)
+      else { st = st, binds = binds, ok = false }
+
+// 未绑定（全动态）类型参数的约束落地：找首个标注该参数的 boxed 实参做运行时断言；
+// 无 boxed 实参可断言时按调用方策略处理
+genConUnknown = (st, gens, fn, args, g, catC, filter) =>
+  if (st.usafe) { st = st, ok = true }
+  else
+    let { gi = genFirstBoxed(fn.params, args, g.name, 0, 0 - 1) } in
+    if ((gi >= 0) && catDecidableRt(catC))
+      (if (filter) { st = st, ok = true }
+       else
+         let { b = box(st, args[gi]) } in
+         let { c = emitIsRt(b.st, b.text, catC) } in
+         let { a = emitCatAssert(c.st, c.name,
+                   "泛型约束不满足：实参不属于范畴 " + g.cat) } in
+         { st = a, ok = true })
+    else if (filter) { st = st, ok = false }
+    else { st = stEmit(st, "; ERROR: 不可判定的泛型约束判定（" + g.name + ": " + g.cat +
+                           "；安全区域拒绝；用 unsafe 放行）"), ok = false }
+
+genFirstBoxed <- (params, args, name, i, found) =>
+  if (i >= Array.length(params)) found
+  else if ((params[i].cat == name) && member(args[i].tag, ["hval", "hcomb"])) i
+  else genFirstBoxed(params, args, name, i + 1, found)
+
+// 泛型约束检查：推断绑定 ⊆ 声明约束（三值）；filter 模式下失败/不可判定只判不发射
+checkGenCons <- (st, gens, binds, fn, args, i, filter) =>
+  if (i >= Array.length(gens)) { st = st, ok = true }
+  else
+    let { g = gens[i] } in
+    if (g.cat == "") checkGenCons(st, gens, binds, fn, args, i + 1, filter)
+    else
+      let { b = genBindsLookup(binds, g.name, 0) } in
+      if (b == {})
+        let { rc = resolveCatName(st, fn.env, g.cat) } in
+        let { u = genConUnknown(rc.st, gens, fn, args, g, rc.v.cat, filter) } in
+        if (u.ok) checkGenCons(u.st, gens, binds, fn, args, i + 1, filter)
+        else { st = u.st, ok = false }
+      else
+        let { rc = resolveCatName(st, fn.env, g.cat) } in
+        let { s3 = catSubseteq3(b.cat, rc.v.cat) } in
+        if (s3 == "yes") checkGenCons(rc.st, gens, binds, fn, args, i + 1, filter)
+        else if (s3 == "no")
+          (if (filter) { st = rc.st, ok = false }
+           else { st = stEmit(rc.st, "; ERROR: 泛型约束不满足：" + g.name + " 的推断范畴不属于 " +
+                                       g.cat), ok = false })
+        else
+          let { u = genConUnknown(rc.st, gens, fn, args, g, rc.v.cat, filter) } in
+          if (u.ok) checkGenCons(u.st, gens, binds, fn, args, i + 1, filter)
+          else { st = u.st, ok = false }
+
 // 闭包调用主体（实参已与形参对齐：参数包已物化为末位数组）
 callClos = (st, fn, args) =>
-  let { chk = checkArgCats(st, fn, args, 0) } in
+  let { gi = inferGen(st, fn.gen, fn, args, 0, []) } in
+  if (!gi.ok) { st = stEmit(gi.st, "; ERROR: 泛型模式匹配失败（同一类型参数推断出不同范畴）"),
+                v = emptyV }
+  else
+    let { gc = checkGenCons(gi.st, fn.gen, gi.binds, fn, args, 0, false) } in
+    if (!gc.ok) { st = gc.st, v = emptyV }
+    else
+      let { chk = checkArgCats(gc.st, fn, args, 0, gi.binds) } in
   if (chk.failed) { st = chk.st, v = emptyV }
   else if (anySymbolic(args)) compileCall(chk.st, fn, args)
   // 编译期常量展开（interpretCall）不做动态祖先检查之外的预算限制：
@@ -3127,11 +3237,14 @@ evalE = (st, envId, node) =>
   else if (node.kind == "binary") evalBinary(st, envId, node)
   else if (node.kind == "if") evalIf(st, envId, node)
   else if (node.kind == "lambda")
+    let { gens = if (node.gen == {}) [] else node.gen } in
     let { st1 = st <| { cloCounter = st.cloCounter + 1 } } in
     let { st2 = if (packAnnIssue(node.params, 0))
                   stEmit(st1, "; ERROR: 参数包标注暂不支持")
+                else if (member(node.ret, Array.map(gens, g => g.name)))
+                  stEmit(st1, "; ERROR: 泛型返回标注暂不支持")
                 else st1 } in
-    { st = st2, v = closV(st.cloCounter + 1, node.params, node.ret, node.body, envId) }
+    { st = st2, v = closV(st.cloCounter + 1, node.params, node.ret, node.body, envId, gens) }
   else if (node.kind == "call")
     let { f = evalE(st, envId, node.func) } in
     if (hasSpread(node.args, 0)) evalSpreadCall(f.st, envId, f.v, node.args)

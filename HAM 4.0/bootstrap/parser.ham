@@ -175,6 +175,29 @@ tryLambda = (toks, i) =>
   if (peekTok(toks, j1).text == ")") paramFinish(toks, j1 + 1, [])
   else tryParams(toks, j1, [])
 
+// ---- 泛型标记：<T: Cat, U>（仅声明类型参数及约束；= 定义具体类型为语法错误）----
+
+genOne = (toks, i) =>
+  let { j = skipNls(toks, i) } in
+  let { t = peekTok(toks, j) } in
+  if ((t.kind == "ident") && !member(t.text, kws))
+    (if ((peekTok(toks, j + 1).text == ":") && (peekTok(toks, j + 2).kind == "ident"))
+       { ok = true, gen = { name = t.text, cat = peekTok(toks, j + 2).text }, i = j + 3 }
+     else { ok = true, gen = { name = t.text, cat = "" }, i = j + 1 })
+  else { ok = false, gen = { name = "", cat = "" }, i = i }
+
+genLoop <- (toks, i, acc) =>
+  let { g = genOne(toks, i) } in
+  if (!g.ok) { ok = false, list = acc, i = i }
+  else
+    let { j = skipNls(toks, g.i) } in
+    let { t2 = peekTok(toks, j) } in
+    if (t2.text == ",") genLoop(toks, j + 1, acc + [g.gen])
+    else if (t2.text == ">") { ok = true, list = acc + [g.gen], i = j + 1 }
+    else { ok = false, list = acc, i = i }
+
+tryGenerics = (toks, i) => genLoop(toks, i + 1, [])
+
 // ---- 原子表达式 ----
 
 // then 分支后的 else 前瞻跳过 newline；else 只吸收 || 及更紧算符（对齐 C++ seed）
@@ -249,13 +272,28 @@ parsePrimaryRaw = (toks, i) =>
     (if (peekTok(toks, i + 1).text == "=>")
        // lambda 体不吸收 <| |> <~（prec 4）及更松的算符：函数链 f <- (x: Int) => x + 1 <| (x: Num) => x + 10
        let { b = parseBinary(toks, i + 2, 5) } in
-       { i = b.i, node = { kind = "lambda", params = [{ name = t.text, cat = "", keys = [] }], ret = "", body = b.node } }
+       { i = b.i, node = { kind = "lambda", params = [{ name = t.text, cat = "", keys = [] }],
+                           ret = "", body = b.node, gen = [] } }
      else { i = i + 1, node = { kind = "ident", name = t.text } })
+  else if (t.text == "<")
+    // 泛型 lambda：<T: Cat>(形参) [-> 范畴] => 体（泛型标记仅模式匹配，0x00 §0x05）
+    let { g = tryGenerics(toks, i) } in
+    (if (g.ok)
+       let { j = skipNls(toks, g.i) } in
+       if (peekTok(toks, j).text == "(")
+         let { lp = tryLambda(toks, j) } in
+         if (lp.ok)
+           let { b = parseBinary(toks, lp.i, 5) } in
+           { i = b.i, node = { kind = "lambda", params = lp.params, ret = lp.ret,
+                               body = b.node, gen = g.list } }
+         else { i = i, node = { kind = "bad", text = t.text } }
+       else { i = i, node = { kind = "bad", text = t.text } }
+     else { i = i, node = { kind = "bad", text = t.text } })
   else if (t.text == "(")
     let { lp = tryLambda(toks, i) } in
     if (lp.ok)
       let { b = parseBinary(toks, lp.i, 5) } in
-      { i = b.i, node = { kind = "lambda", params = lp.params, ret = lp.ret, body = b.node } }
+      { i = b.i, node = { kind = "lambda", params = lp.params, ret = lp.ret, body = b.node, gen = [] } }
     else
       let { j1 = skipNls(toks, i + 1) } in
       if (peekTok(toks, j1).text == ")")
@@ -270,7 +308,8 @@ parsePrimaryRaw = (toks, i) =>
     let { e = parseBinary(toks, i + 1, 5) } in
     let { j2 = skipNls(toks, e.i) } in
     { i = if (peekTok(toks, j2).text == "`") j2 + 1 else j2,
-      node = { kind = "lambda", params = [{ name = "_", cat = "", keys = [] }], ret = "", body = e.node } }
+      node = { kind = "lambda", params = [{ name = "_", cat = "", keys = [] }],
+               ret = "", body = e.node, gen = [] } }
   else { i = i, node = { kind = "bad", text = t.text } }
 
 // ---- 顶层声明 ----
