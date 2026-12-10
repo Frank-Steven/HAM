@@ -102,7 +102,14 @@ argsLoop <- (toks, i, acc) =>
   let { e = parseBinary(toks, i, 0) } in
   let { j = skipNls(toks, e.i) } in
   let { t = peekTok(toks, j) } in
-  if (t.text == ",") argsLoop(toks, j + 1, acc + [e.node])
+  if ((t.kind == "op") && (t.text == "..."))
+    // 调用实参的 spread：f(prefix, rest...) —— 数组在调用点展开为逐个实参
+    let { j2 = skipNls(toks, j + 1) } in
+    let { t2 = peekTok(toks, j2) } in
+    if (t2.text == ",") argsLoop(toks, j2 + 1, acc + [{ kind = "spread", value = e.node }])
+    else { args = acc + [{ kind = "spread", value = e.node }],
+           i = if (t2.text == ")") j2 + 1 else j + 1 }
+  else if (t.text == ",") argsLoop(toks, j + 1, acc + [e.node])
   else { args = acc + [e.node], i = if (t.text == ")") j + 1 else e.i }
 
 // ---- lambda 头回溯：(参数列表) [-> 范畴] => ----
@@ -123,13 +130,21 @@ paramOne = (toks, i) =>
   let { t = peekTok(toks, j) } in
   if ((t.kind == "ident") && !member(t.text, kws))
     (if ((peekTok(toks, j + 1).text == ":") && (peekTok(toks, j + 2).kind == "ident"))
-       { ok = true, param = { name = t.text, cat = peekTok(toks, j + 2).text, keys = [] }, i = j + 3 }
-     else { ok = true, param = { name = t.text, cat = "", keys = [] }, i = j + 1 })
+       { ok = true, param = { name = t.text, cat = peekTok(toks, j + 2).text, keys = [], pack = false }, i = j + 3 }
+     else { ok = true, param = { name = t.text, cat = "", keys = [], pack = false }, i = j + 1 })
+  else if ((t.text == "...") || (t.text == "...."))
+    // 参数包形参：...rest / ....rest（4.0 严格匹配下 .... 退化为 ...，见 0x00 §0x04）
+    let { t2 = peekTok(toks, j + 1) } in
+    (if ((t2.kind == "ident") && !member(t2.text, kws))
+       (if ((peekTok(toks, j + 2).text == ":") && (peekTok(toks, j + 3).kind == "ident"))
+          { ok = true, param = { name = t2.text, cat = peekTok(toks, j + 3).text, keys = [], pack = true }, i = j + 4 }
+        else { ok = true, param = { name = t2.text, cat = "", keys = [], pack = true }, i = j + 2 })
+     else { ok = false, param = { name = "", cat = "", keys = [], pack = false }, i = i })
   else if (t.text == "{")
     let { s = scanKeys(toks, j + 1, []) } in
-    if (s.ok) { ok = true, param = { name = "", cat = "", keys = s.keys }, i = s.i }
-    else { ok = false, param = { name = "", cat = "", keys = [] }, i = i }
-  else { ok = false, param = { name = "", cat = "", keys = [] }, i = i }
+    if (s.ok) { ok = true, param = { name = "", cat = "", keys = s.keys, pack = false }, i = s.i }
+    else { ok = false, param = { name = "", cat = "", keys = [], pack = false }, i = i }
+  else { ok = false, param = { name = "", cat = "", keys = [], pack = false }, i = i }
 
 tryParams <- (toks, i, acc) =>
   let { p = paramOne(toks, i) } in
@@ -137,7 +152,10 @@ tryParams <- (toks, i, acc) =>
   else
     let { j = skipNls(toks, p.i) } in
     let { t2 = peekTok(toks, j) } in
-    if (t2.text == ",") tryParams(toks, j + 1, acc + [p.param])
+    // 参数包必须是最后一个形参（吸收其后全部实参）
+    if (t2.text == ",")
+      (if (p.param.pack) { ok = false, params = acc, ret = "", i = i }
+       else tryParams(toks, j + 1, acc + [p.param]))
     else if (t2.text == ")") paramFinish(toks, j + 1, acc + [p.param])
     else { ok = false, params = acc, ret = "", i = i }
 

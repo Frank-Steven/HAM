@@ -283,7 +283,26 @@ chainCatHit = <function>
 chainBranchHit = <function>
 chainFilter = <function>
 chainCallAll = <function>
+isPackFn = <function>
+arrTakeN = <function>
+arrDropN = <function>
+atoi = <function>
+packAnnIssue = <function>
+tryConstVals = <function>
+fillPackSlots = <function>
+packArrayV = <function>
+emitArraySlice = <function>
+extractFixed = <function>
+callClos = <function>
 callValue = <function>
+hasSpread = <function>
+buildSegs = <function>
+concatSegs = <function>
+evalSpreadCall = <function>
+spreadDispatch = <function>
+spreadChainDispatch = <function>
+spreadChainPre = <function>
+spreadChainNode = <function>
 evalIf = <function>
 branchIf = <function>
 evalCombLit = <function>
@@ -379,6 +398,21 @@ rtArrayConcat <- (a, b) =>
   let { t3 = u.memcpy(t2, slots, sa, la * 16) } in
   let { t4 = u.memcpy(t3, slots + la * 16, sb, lb * 16) } in
   u.mkT(t4, 6, ha)
+
+// rtArraySlice(a, fromb)：装箱数组的 from 起后缀切片（from 越界 clamp 为空数组；
+// 参数包 spread 分派用，调用点的 from 为编译期非负常量）
+rtArraySlice <- (a, fromb) =>
+  let { pa = u.payload(a) } in
+  let { from = u.payload(fromb) } in
+  let { la = u.load(pa) } in
+  let { sa = u.load(pa + 8) } in
+  let { n = if (from > la) 0 else la - from } in
+  let { ha = u.malloc(16) } in
+  let { slots = u.malloc((if (n > 0) n else 1) * 16) } in
+  let { t1 = u.store(u.begin, ha, n) } in
+  let { t2 = u.store(t1, ha + 8, slots) } in
+  let { t3 = u.memcpy(t2, slots, sa + from * 16, n * 16) } in
+  u.mkT(t3, 6, ha)
 
 // rtCombNewk(nb, kb)：装箱 Int 槽位数 + 装箱 Int 键表指针 → 装箱 HamComb（tag 7）
 rtCombNewk <- (nb, kb) =>
@@ -642,7 +676,10 @@ rtFindKey <- (cb: Int, kp: Int, j: Int) -> Int =>
 rtCombOverride <- (ab, bb) =>
   let { a = rtForce(ab) } in
   let { b = rtForce(bb) } in
-  if ((u.tag(a) != 7) || (u.tag(b) != 7)) u.mk(0, 0)
+  // 对齐编译期 overrideV：{} 扩展为恒等；非组合对右侧覆写
+  if (u.tag(a) == 0) b
+  else if (u.tag(b) == 0) a
+  else if ((u.tag(a) != 7) || (u.tag(b) != 7)) b
   else
     let { ca = u.payload(a) } in
     let { cb = u.payload(b) } in
@@ -1158,6 +1195,21 @@ rtArrayConcat <- (a, b) =>
   let { t4 = u.memcpy(t3, slots + la * 16, sb, lb * 16) } in
   u.mkT(t4, 6, ha)
 
+// rtArraySlice(a, fromb)：装箱数组的 from 起后缀切片（from 越界 clamp 为空数组；
+// 参数包 spread 分派用，调用点的 from 为编译期非负常量）
+rtArraySlice <- (a, fromb) =>
+  let { pa = u.payload(a) } in
+  let { from = u.payload(fromb) } in
+  let { la = u.load(pa) } in
+  let { sa = u.load(pa + 8) } in
+  let { n = if (from > la) 0 else la - from } in
+  let { ha = u.malloc(16) } in
+  let { slots = u.malloc((if (n > 0) n else 1) * 16) } in
+  let { t1 = u.store(u.begin, ha, n) } in
+  let { t2 = u.store(t1, ha + 8, slots) } in
+  let { t3 = u.memcpy(t2, slots, sa + from * 16, n * 16) } in
+  u.mkT(t3, 6, ha)
+
 // rtCombNewk(nb, kb)：装箱 Int 槽位数 + 装箱 Int 键表指针 → 装箱 HamComb（tag 7）
 rtCombNewk <- (nb, kb) =>
   let { n = u.payload(nb) } in
@@ -1420,7 +1472,10 @@ rtFindKey <- (cb: Int, kp: Int, j: Int) -> Int =>
 rtCombOverride <- (ab, bb) =>
   let { a = rtForce(ab) } in
   let { b = rtForce(bb) } in
-  if ((u.tag(a) != 7) || (u.tag(b) != 7)) u.mk(0, 0)
+  // 对齐编译期 overrideV：{} 扩展为恒等；非组合对右侧覆写
+  if (u.tag(a) == 0) b
+  else if (u.tag(b) == 0) a
+  else if ((u.tag(a) != 7) || (u.tag(b) != 7)) b
   else
     let { ca = u.payload(a) } in
     let { cb = u.payload(b) } in
