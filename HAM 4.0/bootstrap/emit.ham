@@ -173,6 +173,8 @@ catEq <- (a, b) =>
   else if (a.form == "func")
     (Array.length(a.params) == Array.length(b.params)) &&
     strArrEq(a.params, b.params, 0) && (a.ret == b.ret)
+  else if (a.form == "cond") (a.pred.tag == "clos") && (b.pred.tag == "clos") &&
+                             (a.pred.id == b.pred.id)
   else if (a.form == "chain")
     (Array.length(a.comps) == Array.length(b.comps)) && catChainEq(a.comps, b.comps, 0)
   else false
@@ -295,20 +297,152 @@ catExtend <- (l, r) =>
 emitIs = (st, v, cv, neg) =>
   if (cv.tag != "cat") { st = stEmit(st, "; ERROR: is 的右侧须为范畴"), v = emptyV }
   else
-    let { r = catIs(v, cv.cat) } in
-    if (r == "unknown")
-      if (member(v.tag, ["hval", "hcomb"]) && catDecidableRt(cv.cat))
-        let { b = box(st, v) } in
+    let { rr = catIsSt(st, v, cv.cat) } in
+    if (rr.r == "unknown")
+      let { dr = catDecidableRtSt(rr.st, cv.cat) } in
+      if (boxableV(v) && dr.ok)
+        let { b = box(dr.st, v) } in
         let { r2 = emitIsRt(b.st, b.text, cv.cat) } in
         if (neg)
           let { nx = stEmitVal(r2.st, "xor i1 " + r2.name + ", 1") } in
           { st = nx.st, v = opndV(nx.name, "i1") }
         else { st = r2.st, v = opndV(r2.name, "i1") }
-      else if (st.usafe)
+      else if (dr.st.usafe)
         // unsafe 区域：不可判定的判定按"属于"放行（0x00 §0x06，编译器信任程序员）
-        { st = st, v = opndV(if (neg) "0" else "1", "i1") }
-      else { st = stEmit(st, "; ERROR: 不可判定的范畴判定（安全区域拒绝；用 unsafe 放行）"), v = emptyV }
-    else { st = st, v = opndV(if ((r == "yes") == neg) "0" else "1", "i1") }
+        { st = dr.st, v = opndV(if (neg) "0" else "1", "i1") }
+      else { st = stEmit(dr.st, "; ERROR: 不可判定的范畴判定（安全区域拒绝；用 unsafe 放行）"), v = emptyV }
+    else { st = rr.st, v = opndV(if ((rr.r == "yes") == neg) "0" else "1", "i1") }
+
+// ---- 条件范畴与终止性模式匹配（0x00 §0x01）----
+
+// 谓词的定义域标注（单参 clos 的 : Cat）
+predDomCat = (st, pred) =>
+  if ((pred.tag == "clos") && (Array.length(pred.params) == 1) &&
+      (pred.params[0].cat != ""))
+    let { rc = resolveCatName(st, pred.env, pred.params[0].cat) } in
+    { st = rc.st, found = true, cat = rc.v.cat }
+  else { st = st, found = false, cat = {} }
+
+// 体中解析回自身闭包的自由名（<- 定义经环境表间接自引用；envLookup 纯读取，
+// 未求值的惰性名按漏报处理——编译期判定另有祖先守卫，漏报只影响运行时白名单宽度）
+selfNames <- (st, fn, names, i, acc) =>
+  if (i >= Array.length(names)) acc
+  else
+    let { v = envLookup(st, fn.env, names[i]) } in
+    if ((v.tag == "clos") && (v.id == fn.id)) selfNames(st, fn, names, i + 1, acc + [names[i]])
+    else selfNames(st, fn, names, i + 1, acc)
+
+// 收集调用点为自名的调用节点
+findSelfCalls <- (selfNs, node, acc) =>
+  if (node.kind == "call")
+    let { acc1 = if ((node.func.kind == "ident") && member(node.func.name, selfNs))
+                   acc + [node] else acc } in
+    findSelfCallsList(selfNs, node.args, 0, findSelfCalls(selfNs, node.func, acc1))
+  else if (node.kind == "lambda") findSelfCalls(selfNs, node.body, acc)
+  else if (node.kind == "comb") findSelfBinds(selfNs, node.binds, 0, acc)
+  else if (node.kind == "let")
+    findSelfCalls(selfNs, node.body, findSelfCalls(selfNs, node.comb, acc))
+  else if (node.kind == "binary")
+    findSelfCalls(selfNs, node.rhs, findSelfCalls(selfNs, node.lhs, acc))
+  else if (node.kind == "unary") findSelfCalls(selfNs, node.operand, acc)
+  else if (node.kind == "if")
+    findSelfCalls(selfNs, node.els,
+      findSelfCalls(selfNs, node.then, findSelfCalls(selfNs, node.cond, acc)))
+  else if (node.kind == "project") findSelfCalls(selfNs, node.obj, acc)
+  else if (node.kind == "index")
+    findSelfCalls(selfNs, node.idx, findSelfCalls(selfNs, node.obj, acc))
+  else if (member(node.kind, ["array", "struct", "enum", "enumcat"]))
+    findSelfCallsList(selfNs, node.items, 0, acc)
+  else if (node.kind == "spread") findSelfCalls(selfNs, node.value, acc)
+  else if (node.kind == "condcat") findSelfCalls(selfNs, node.pred, acc)
+  else acc
+
+findSelfCallsList <- (selfNs, nodes, i, acc) =>
+  if (i >= Array.length(nodes)) acc
+  else findSelfCallsList(selfNs, nodes, i + 1, findSelfCalls(selfNs, nodes[i], acc))
+
+findSelfBinds <- (selfNs, binds, i, acc) =>
+  if (i >= Array.length(binds)) acc
+  else findSelfBinds(selfNs, binds, i + 1, findSelfCalls(selfNs, binds[i].value, acc))
+
+// 倒计时：自调用首实参为 (首形参 - 正常量)
+// 注意：&& 是严格运算符（双側均求值），类型守卫必须用嵌套 if，
+// 否则 rhs 缺键（{}）会让 atoi/code 崩在宿主类型错误上
+countdownCallOk = (fn, call) =>
+  if (Array.length(call.args) < 1) false
+  else if (call.args[0].kind != "binary") false
+  else if (call.args[0].op != "-") false
+  else if (call.args[0].lhs.kind != "ident") false
+  else if (call.args[0].lhs.name != fn.params[0].name) false
+  else if (call.args[0].rhs.kind != "int") false
+  else atoi(call.args[0].rhs.text, 0, 0) > 0
+
+isParamCmp = (node, pname) =>
+  (node.kind == "binary") && member(node.op, ["<=", "<", "==", ">=", ">"]) &&
+    (((node.lhs.kind == "ident") && (node.lhs.name == pname) &&
+      member(node.rhs.kind, ["int", "float"])) ||
+     ((node.rhs.kind == "ident") && (node.rhs.name == pname) &&
+      member(node.lhs.kind, ["int", "float"])))
+
+hasGuardCmp <- (node, pname) =>
+  if (isParamCmp(node, pname)) true
+  else if (node.kind == "if")
+    hasGuardCmp(node.cond, pname) || hasGuardCmp(node.then, pname) ||
+      hasGuardCmp(node.els, pname)
+  else if (node.kind == "binary") hasGuardCmp(node.lhs, pname) || hasGuardCmp(node.rhs, pname)
+  else if (node.kind == "unary") hasGuardCmp(node.operand, pname)
+  else false
+
+// 参数包尾递归：自调用末实参为 spread 自身的包形参（rest 严格变短）
+isPackRestCall = (fn, call) =>
+  (Array.length(call.args) >= 1) &&
+    (call.args[Array.length(call.args) - 1].kind == "spread") &&
+    (call.args[Array.length(call.args) - 1].value.kind == "ident") &&
+    (call.args[Array.length(call.args) - 1].value.name ==
+       fn.params[Array.length(fn.params) - 1].name)
+
+// 终止性模式匹配（常见套路白名单，不求全覆盖）：
+// 1. 无自引用；2. 倒计时（首形参 - 正常量 + 比较守卫）；3. 参数包尾递归（rest 严格变短）
+terminates = (st, fn) =>
+  if (fn.tag != "clos") { st = st, ok = false }
+  else
+    let { frees = fvOf(fn.body, paramBound(fn.params), []) } in
+    let { sn = selfNames(st, fn, frees, 0, []) } in
+    let { sc = findSelfCalls(sn, fn.body, []) } in
+    if (Array.length(sc) == 0) { st = st, ok = true }
+    else if (isPackFn(fn))
+      { st = st, ok = Array.fold(sc, true, (a, c) => a && isPackRestCall(fn, c)) }
+    else
+      { st = st,
+        ok = (Array.length(fn.params) >= 1) &&
+             Array.fold(sc, true, (a, c) => a && countdownCallOk(fn, c)) &&
+             hasGuardCmp(fn.body, fn.params[0].name) }
+
+// 条件范畴的编译期成员判定（3.0：f(x) 为 true 即属于；定义域之外不判入）。
+// 非常量实参不可判定；常量实参经 callValue 求值（递归谓词在祖先守卫下回退
+// 运行时调用，得符号结果 → unknown）
+catCondIs = (st, v, pred) =>
+  let { pd = predDomCat(st, pred) } in
+  if (pd.found && (catIs(v, pd.cat) == "no")) { st = pd.st, r = "no" }
+  else if (anySymbolic([v])) { st = pd.st, r = "unknown" }
+  else
+    let { res = callValue(pd.st, pred, [v]) } in
+    if ((res.v.tag == "opnd") && (res.v.ty == "i1") && (res.v.text == "1"))
+      { st = res.st, r = "yes" }
+    else if ((res.v.tag == "opnd") && (res.v.ty == "i1") && (res.v.text == "0"))
+      { st = res.st, r = "no" }
+    else if (res.v.tag == "empty") { st = res.st, r = "no" }
+    else if (anySymbolic([res.v])) { st = res.st, r = "unknown" }
+    else { st = res.st, r = "no" }
+
+// 需要 st 的成员判定入口（条件范畴经谓词求值，其余纯判定）
+catIsSt = (st, v, c) =>
+  if (c.form == "cond") catCondIs(st, v, c.pred)
+  else { st = st, r = catIs(v, c) }
+
+// 可装箱值（条件范畴的 unknown 判定可降级为运行时检查：字面量经 boxLit、
+// 容器/动态值经 box；comb 可能含运行时槽位，不列入）
+boxableV = v => member(v.tag, ["opnd", "charc", "strc", "hstr", "harr", "hval", "hcomb"])
 
 // 可运行时判定白名单（0x00 §0x01 可判定性的运行时部分）：
 // 内建 / 枚举（编译期值）/ 组合（字段递归）/ | & - ~ 的组合；func 与条件范畴除外
@@ -320,6 +454,31 @@ catDecidableRt <- c =>
   else if (c.form == "comb") Array.fold(c.fields, true, (a, f) => a && catDecidableRt(f.cat))
   else if (c.form == "chain") Array.fold(c.comps, true, (a, cc) => a && catDecidableRt(cc))
   else false
+
+// 需要 st 的运行时可判定入口：条件范畴（含嵌套在代数/组合/链里的）经终止性
+// 模式匹配，其余结构递归下钻；builtin/enum 等叶子走纯判定
+catDecidableRtSt <- (st, c) =>
+  if (c.form == "cond")
+    let { t = terminates(st, c.pred) } in { st = t.st, ok = t.ok }
+  else if (member(c.form, ["union", "inter", "diff"]))
+    let { l = catDecidableRtSt(st, c.lhs) } in
+    let { r = catDecidableRtSt(l.st, c.rhs) } in { st = r.st, ok = l.ok && r.ok }
+  else if (c.form == "comp") catDecidableRtSt(st, c.base)
+  else if (c.form == "comb") combDecSt(st, c.fields, 0)
+  else if (c.form == "chain") chainDecSt(st, c.comps, 0)
+  else { st = st, ok = catDecidableRt(c) }
+
+combDecSt <- (st, fields, i) =>
+  if (i >= Array.length(fields)) { st = st, ok = true }
+  else
+    let { h = catDecidableRtSt(st, fields[i].cat) } in
+    let { r = combDecSt(h.st, fields, i + 1) } in { st = r.st, ok = h.ok && r.ok }
+
+chainDecSt <- (st, comps, i) =>
+  if (i >= Array.length(comps)) { st = st, ok = true }
+  else
+    let { h = catDecidableRtSt(st, comps[i]) } in
+    let { r = chainDecSt(h.st, comps, i + 1) } in { st = r.st, ok = h.ok && r.ok }
 
 // 运行时范畴判定：boxed HamValue（文本）的成员检查，产出 i1（寄存器）。
 // 运行时是二值逻辑——三值性是编译期概念，union→or / inter→and / diff→a&&!b / comp→!base
@@ -344,7 +503,36 @@ emitIsRt <- (st, hvT, c) =>
     { st = nb.st, name = nb.name }
   else if (c.form == "comb") emitIsCombRt(st, hvT, c.fields, 0, "1")
   else if (c.form == "chain") emitIsChainRt(st, hvT, c.comps, 0, "1")
+  else if (c.form == "cond") emitIsCondRt(st, hvT, c.pred)
   else { st = stEmit(st, "; ERROR: 该范畴形式无法运行时判定 " + c.form), name = "0" }
+
+// 条件范畴的运行时判定（编译期已验证谓词可证终止）：有定义域标注时先做
+// 判出检查（不匹配即假，3.0 语义），命中才调用谓词；结果按 Bool 拆箱
+emitIsCondRt = (st, hvT, pred) =>
+  let { pd = predDomCat(st, pred) } in
+  if (!pd.found) emitCondCall(pd.st, hvT, pred)
+  else
+    let { d = emitIsRt(pd.st, hvT, pd.cat) } in
+    let { l1 = stFreshLabel(d.st, "cdomt") } in
+    let { l2 = stFreshLabel(l1.st, "cdomf") } in
+    let { l3 = stFreshLabel(l2.st, "cdomm") } in
+    let { st1 = stEmit(l3.st, "br i1 " + d.name + ", label %" + l1.name +
+                       ", label %" + l2.name) } in
+    let { st2 = stBeginBlock(st1, l1.name) } in
+    let { cc = emitCondCall(st2, hvT, pred) } in
+    let { st3 = stBr(cc.st, l3.name) } in
+    let { st4 = stBeginBlock(st3, l2.name) } in
+    let { st5 = stBr(st4, l3.name) } in
+    let { st6 = stBeginBlock(st5, l3.name) } in
+    let { p = stEmitVal(st6, "phi i1 [ " + cc.name + ", %" + cc.st.curLabel +
+                        " ], [ 0, %" + l2.name + " ]") } in
+    { st = p.st, name = p.name }
+
+emitCondCall = (st, hvT, pred) =>
+  let { r = callValue(st, pred, [hvalV(hvT)]) } in
+  let { b = box(r.st, r.v) } in
+  let { c = emitCoerce(b.st, b.text, 4, "i1", "条件范畴谓词未返回 Bool") } in
+  { st = c.st, name = c.v.text }
 
 // 链式范畴运行时判定：逐成分 and 累积（多面值落地前，运行时恒假也是正确结果）
 emitIsChainRt <- (st, hvT, comps, i, acc) =>
@@ -429,22 +617,24 @@ checkArgCats <- (st, fn, args, i, binds) =>
         checkArgCats(st, fn, args, i + 1, binds)
       else
         let { rc = resolveCatName(st, fn.env, p.cat) } in
-        let { r = catIs(args[i], rc.v.cat) } in
-        if (r == "no")
-          { st = stEmit(rc.st, "; ERROR: 类型不匹配：第 " + str(i + 1) +
+        let { rr = catIsSt(rc.st, args[i], rc.v.cat) } in
+        if (rr.r == "no")
+          { st = stEmit(rr.st, "; ERROR: 类型不匹配：第 " + str(i + 1) +
                               " 个实参不属于范畴 " + p.cat), failed = true }
-        else if (r == "unknown")
-          if (st.usafe) checkArgCats(rc.st, fn, args, i + 1, binds)
-          else if (member(args[i].tag, ["hval", "hcomb"]) && catDecidableRt(rc.v.cat))
-            let { b = box(rc.st, args[i]) } in
-            let { c = emitIsRt(b.st, b.text, rc.v.cat) } in
-            let { a = emitCatAssert(c.st, c.name,
+        else if (rr.r == "unknown")
+          if (rr.st.usafe) checkArgCats(rr.st, fn, args, i + 1, binds)
+          else
+            let { dr = catDecidableRtSt(rr.st, rc.v.cat) } in
+            if (boxableV(args[i]) && dr.ok)
+              let { b = box(dr.st, args[i]) } in
+              let { c = emitIsRt(b.st, b.text, rc.v.cat) } in
+              let { a = emitCatAssert(c.st, c.name,
                        "类型不匹配：第 " + str(i + 1) + " 个实参不属于范畴 " + p.cat) } in
-            checkArgCats(a, fn, args, i + 1, binds)
-          else { st = stEmit(rc.st,
-                    "; ERROR: 不可判定的实参范畴判定（安全区域拒绝；用 unsafe 放行）"),
-                 failed = true }
-        else checkArgCats(rc.st, fn, args, i + 1, binds)
+              checkArgCats(a, fn, args, i + 1, binds)
+            else { st = stEmit(dr.st,
+                      "; ERROR: 不可判定的实参范畴判定（安全区域拒绝；用 unsafe 放行）"),
+                   failed = true }
+        else checkArgCats(rr.st, fn, args, i + 1, binds)
 
 // 标注中的范畴名：完整走 ident 求值（内建注册表 → env → lazy 声明），再验证确为范畴
 resolveCatName = (st, envId, name) =>
@@ -2643,9 +2833,11 @@ chainCatHit <- (st, fn, args, i, binds) =>
         if (j == "no") { st = rc.st, hit = false }
         else if (j == "yes") chainCatHit(rc.st, fn, args, i + 1, binds)
         else if (st.usafe) chainCatHit(rc.st, fn, args, i + 1, binds)
-        else if (member(args[i].tag, ["hval", "hcomb"]) && catDecidableRt(rc.v.cat))
-          chainCatHit(rc.st, fn, args, i + 1, binds)
-        else { st = rc.st, hit = false }
+        else
+          let { dr = catDecidableRtSt(rc.st, rc.v.cat) } in
+          if (member(args[i].tag, ["hval", "hcomb"]) && dr.ok)
+            chainCatHit(dr.st, fn, args, i + 1, binds)
+          else { st = dr.st, hit = false }
 
 chainBranchHit = (st, fn, args) =>
   if (isPackFn(fn))
@@ -2782,16 +2974,17 @@ genConUnknown = (st, gens, fn, args, g, catC, filter) =>
   if (st.usafe) { st = st, ok = true }
   else
     let { gi = genFirstBoxed(fn.params, args, g.name, 0, 0 - 1) } in
-    if ((gi >= 0) && catDecidableRt(catC))
-      (if (filter) { st = st, ok = true }
+    let { dr = catDecidableRtSt(st, catC) } in
+    if ((gi >= 0) && dr.ok)
+      (if (filter) { st = dr.st, ok = true }
        else
-         let { b = box(st, args[gi]) } in
+         let { b = box(dr.st, args[gi]) } in
          let { c = emitIsRt(b.st, b.text, catC) } in
          let { a = emitCatAssert(c.st, c.name,
                    "泛型约束不满足：实参不属于范畴 " + g.cat) } in
          { st = a, ok = true })
-    else if (filter) { st = st, ok = false }
-    else { st = stEmit(st, "; ERROR: 不可判定的泛型约束判定（" + g.name + ": " + g.cat +
+    else if (filter) { st = dr.st, ok = false }
+    else { st = stEmit(dr.st, "; ERROR: 不可判定的泛型约束判定（" + g.name + ": " + g.cat +
                            "；安全区域拒绝；用 unsafe 放行）"), ok = false }
 
 genFirstBoxed <- (params, args, name, i, found) =>
@@ -3288,6 +3481,11 @@ evalE = (st, envId, node) =>
   else if (node.kind == "enumcat")
     let { e = evalArgs(st, envId, node.items, 0, []) } in
     { st = e.st, v = catV({ form = "enum", items = e.vals }) }
+  else if (node.kind == "condcat")
+    // 条件范畴 {...| f}（0x00 §0x01）：谓词须为单函数（函数链谓词暂不落地）
+    let { p = evalE(st, envId, node.pred) } in
+    if (p.v.tag == "clos") { st = p.st, v = catV({ form = "cond", pred = p.v }) }
+    else { st = stEmit(p.st, "; ERROR: 条件范畴的谓词须为函数"), v = emptyV }
   else if (node.kind == "let")
     let { c = evalE(st, envId, node.comb) } in
     let { e = envNew(c.st, envId) } in

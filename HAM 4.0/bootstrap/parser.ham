@@ -222,6 +222,12 @@ parseLet = (toks, i) =>
 parseBrace = (toks, i) =>
   let { j1 = skipNls(toks, i + 1) } in
   if (peekTok(toks, j1).text == "}") { i = j1 + 1, node = { kind = "empty" } }
+  else if ((peekTok(toks, j1).text == "...") && (peekTok(toks, j1 + 1).text == "|"))
+    // 条件范畴 {...| f}：f 为 Anything -> Bool 谓词（0x00 §0x01；谓词顶层 | 需加括号）
+    let { e = parseBinary(toks, j1 + 2, 5) } in
+    let { j2 = skipNls(toks, e.i) } in
+    { i = if (peekTok(toks, j2).text == "}") j2 + 1 else e.i,
+      node = { kind = "condcat", pred = e.node } }
   else braceElems(toks, j1, [])
 
 braceElems <- (toks, i, acc) =>

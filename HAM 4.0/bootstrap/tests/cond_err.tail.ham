@@ -1,0 +1,15 @@
+// 条件范畴错误模型（0x00 §0x01/§0x02/§0x06），golden 锁定 IR 中的 ERROR 注释：
+// - 谓词不可证终止（裸自递归，不匹配白名单套路）→ 安全区域拒绝
+// - 谓词非函数 / 函数链谓词 → 类型错误
+// - unsafe 声明内同一判定放行（编译期按属于处理）
+{ os } = import("os")
+rt = os.readFile("runtime.ham").value
+src = rt + "loop <- (n) => loop(n)\n" +
+  "L = {...| loop}\n" +
+  "x = [1][0]\n" +
+  "bad1 = x is L\n" +
+  "bad2 = 1 is {...| 42}\n" +
+  "bad3 = 1 is {...| (((a) => true) <| ((a) => true))}\n" +
+  "unsafe ok1 = x is L\n" +
+  "main = { a = bad1, b = bad2, c = bad3, d = ok1 }\n"
+main = os.output(compile(src, "main"))
