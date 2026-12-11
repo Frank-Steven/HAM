@@ -7,6 +7,7 @@
 #include <iosfwd>
 #include <map>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 namespace ham {
@@ -97,6 +98,8 @@ private:
   EnvPtr compileEnv_;
   // 惰性声明表：键名 -> 声明栈（后者覆写前者），求值时弹出
   std::unordered_map<std::string, std::vector<const ast::Decl*>> lazyDecls_;
+  std::vector<const ast::Decl*> dynPatterns_;   // 全提取声明（键静态未知，未命中时强制）
+  std::unordered_set<std::string> dynNames_;    // 已由全提取绑定的键
   // 已编译（含编译中）的函数：(lambda, 参数类型签名) -> LLVM 函数
   std::map<std::pair<const ast::Lambda*, std::string>, CompiledFn> compiled_;
   int fnCounter_ = 0;

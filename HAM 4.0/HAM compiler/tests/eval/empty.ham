@@ -11,5 +11,5 @@ isNothing = {} is Nothing    // true
 isInt = {} is Int            // false
 arrNothing = [] is Nothing   // false（[] 是数组，不是 {}）
 emptyArr = [] == {}          // {}（与 {} 比较得 {}，不输出）
-undef = nosuchname == {}     // true（未定义名称默认为 {}）
+// 未定义名称不再默认为 {}：0x00 起文件不允许自由变元（编译期拒绝，见 error/freevar）
 ifEmpty = if ({}) 1 else 2   // 2

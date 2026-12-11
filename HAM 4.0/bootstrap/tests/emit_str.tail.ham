@@ -1,4 +1,4 @@
-import ("../compiler.ham")
+{...} = import ("../compiler.ham")
 // 测试主体：boxed 字符串——os.input shim、ham_str_eq 判等、拼接、双 hstr 分支的 phi 合并
 
 { os } = import ("os")

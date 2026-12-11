@@ -1,4 +1,4 @@
-import ("../compiler.ham")
+{...} = import ("../compiler.ham")
 // 范畴代数错误模型：不可判定子集判定安全拒绝 / subseteq、<~ 操作数非范畴
 // golden 锁定 IR 中的 ERROR 注释
 { os } = import ("os")

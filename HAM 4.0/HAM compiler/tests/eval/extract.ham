@@ -1,0 +1,5 @@
+// {...} 全提取：依赖模块的所有键并入本文件作用域（0x00 §模块）
+{ os } = import("os")
+{...} = import ("./extract_dep.ham")
+main = os.output(greet)
+main2 = os.output(answer)

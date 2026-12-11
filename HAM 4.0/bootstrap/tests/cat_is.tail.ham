@@ -1,4 +1,4 @@
-import ("../compiler.ham")
+{...} = import ("../compiler.ham")
 // 范畴编译期三值判定（0x00 §0x01）：内建/枚举/组合范畴、isnt 取反、typeof、
 // {} 只属 Nothing、范畴运算 | & - ~ 的保留形式编译期判定。
 // 编译产物：compile(src) 里全部判定在编译期完成，os.output 输出常量字符串

@@ -1,3 +1,12 @@
+// 显式模块依赖（0x00 §模块：文件即组合，不允许自由变元）
+{...} = import ("./array.ham")
+{...} = import ("./box.ham")
+{...} = import ("./call.ham")
+{...} = import ("./env.ham")
+{...} = import ("./eval.ham")
+{...} = import ("./lexer.ham")
+{...} = import ("./state.ham")
+
 // ===== HAM 4.0 seed 发射器（HAM 自描述，v0）=====
 // 输入：parser.ham 的 AST（program 节点）+ 入口名；输出：LLVM IR 文本
 // 运行于 hamc --eval（bootstrap 阶段一）。语义对齐 seed 编译模式的子集：

@@ -1,0 +1,3 @@
+// 自由变元：文件内未定义、未导入的名字在编译期拒绝（0x00：文件即组合）
+main = os.output(missing_name)
+{ os } = import("os")

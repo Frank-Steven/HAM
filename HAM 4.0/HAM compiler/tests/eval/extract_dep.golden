@@ -1,0 +1,2 @@
+greet = "hello from dep"
+answer = 42

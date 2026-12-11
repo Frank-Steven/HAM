@@ -18,6 +18,7 @@ enum class Pack { None, Rest /*...*/, All /*....*/ };
 struct Param {
   std::string name;              // 组合解构参数时为空
   std::vector<std::string> keys; // 组合解构参数 ({x, y}) 的键
+  bool extractAll = false;       // 全提取解构参数 ({...})
   P category;                    // 范畴标注，可为空
   Pack pack = Pack::None;
 };
@@ -84,11 +85,11 @@ inline P make(Node n, std::size_t line = 0, std::size_t col = 0) {
 }
 
 struct Decl {
-  std::string name;                 // 提取声明 {x, y} = comb 时为空；import 声明存模块路径
+  std::string name;                 // 提取声明 {x, y} = comb 时为空
   std::vector<std::string> pattern; // 提取声明的键
+  bool extractAll = false;          // 全提取声明 {...} = comb（顶层 import 展开也借此识别）
   bool recursive = false;           // <-
   bool isUnsafe = false;            // unsafe 前缀
-  bool isImport = false;            // 顶层 import("./x.ham") 声明（include 语义，求值前展开）
   P value;
   std::size_t line = 0;
   std::size_t col = 0;

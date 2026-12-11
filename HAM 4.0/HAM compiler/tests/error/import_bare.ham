@@ -1,0 +1,2 @@
+// 裸 import 声明已移除：文件导入须用全提取形式
+import ("./import_dep.ham")

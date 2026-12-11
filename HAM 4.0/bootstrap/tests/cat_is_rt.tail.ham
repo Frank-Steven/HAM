@@ -1,4 +1,4 @@
-import ("../compiler.ham")
+{...} = import ("../compiler.ham")
 // 范畴运行时判定（0x00 §0x01）：boxed 符号值的 is/isnt 落地为 HamValue tag/成员检查。
 // 覆盖：内建（String/Int/Num/Nothing/Anything）、枚举、组合（dyn 投影缺键为假）、
 // | & - ~ 运行时递归、isnt 取反、str 对运行时 Bool 的 select 输出

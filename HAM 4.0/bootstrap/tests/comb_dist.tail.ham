@@ -1,4 +1,4 @@
-import ("../compiler.ham")
+{...} = import ("../compiler.ham")
 // 组合拆散逐键运算（0x00 §0x03）：comb ⊕ scalar 逐键分布、comb ⊕ comb
 // 公共键运算独有键透传、嵌套组合递归拆散、关系比较逐键得 Bool 组合
 { os } = import ("os")

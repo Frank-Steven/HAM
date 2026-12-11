@@ -1,3 +1,13 @@
+// 显式模块依赖（0x00 §模块：文件即组合，不允许自由变元）
+{...} = import ("./array.ham")
+{...} = import ("./box.ham")
+{...} = import ("./cat.ham")
+{...} = import ("./env.ham")
+{...} = import ("./eval.ham")
+{...} = import ("./instr.ham")
+{...} = import ("./lexer.ham")
+{...} = import ("./state.ham")
+
 // ---- 函数调用 ----
 
 anySymbolic = args =>
@@ -25,7 +35,13 @@ bindParams <- (st, envId, params, vals, i) =>
   if (i >= Array.length(params)) st
   else let {
       p = params[i],
-      st1 = if (Array.length(p.keys) > 0)
+      st1 = if (p.all == true)
+        // 全提取参数 ({...})：实参组合的全部键绑定（0x00 §模式）
+        (
+          if (vals[i].tag == "comb") bindComb(st, envId, vals[i].items, 0)
+          else stEmit(st, "; ERROR: 全提取参数的实参须为组合")
+        )
+      else if (Array.length(p.keys) > 0)
         envDefine(stEmit(st, "; ERROR: 解构参数不支持编译"), envId, p.name, emptyV)
       else envDefine(st, envId, p.name, vals[i])
     } in
@@ -128,10 +144,19 @@ lookupPre <- (pre, cloId, sig) =>
     } in
     if (hit == {}) "" else hit.retDesc
 
+// 解构/全提取参数不支持编译为 LLVM 函数（对齐 seed emit 限制）
+hasPatParam <- (params, i) =>
+  if (i >= Array.length(params)) false
+  else if ((Array.length(params[i].keys) > 0) || (params[i].all == true)) true
+  else hasPatParam(params, i + 1)
+
 compileNewFn = (st, fn, args, opnds, sig) =>
   let {
+    stP = if (hasPatParam(fn.params, 0))
+      stEmit(st, "; ERROR: 解构/全提取参数不支持编译为 LLVM 函数")
+    else st,
     capNames = fvOf(fn.body, paramBound(fn.params), []),
-    rc = resolveCaps(st, fn.env, capNames, 0, []),
+    rc = resolveCaps(stP, fn.env, capNames, 0, []),
     stG = checkRuntimeCaps(rc.st, rc.caps, 0),
     fnName = "ham_" + str(stG.fnCounter),
     paramTys = Array.map(opnds, o => o.ty),

@@ -1,4 +1,4 @@
-import ("../compiler.ham")
+{...} = import ("../compiler.ham")
 // 标注检查与 unsafe（0x00 §0x02/§0x06）：
 // - boxed 实参的可判定范畴 → 运行时断言（通过则正常调用）
 // - 编译期可证属于 → 直接通过

@@ -123,6 +123,8 @@ void dumpParam(const ast::Param& p, std::ostream& os, int ind) {
   if (p.pack == ast::Pack::All) os << "....";
   if (!p.name.empty()) {
     os << p.name << "\n";
+  } else if (p.extractAll) {
+    os << "{...}\n";
   } else {
     os << "{";
     for (std::size_t i = 0; i < p.keys.size(); ++i)
@@ -234,12 +236,10 @@ void printValue(const V& v, std::ostream& os) {
 
 void dumpProgram(const ast::Program& prog, std::ostream& os) {
   for (const auto& d : prog.decls) {
-    if (d.isImport) {
-      os << "import(\"" << d.name << "\")\n";
-      continue;
-    }
     os << (d.isUnsafe ? "unsafe " : "");
-    if (!d.pattern.empty()) {
+    if (d.extractAll) {
+      os << "{...}";
+    } else if (!d.pattern.empty()) {
       os << "{";
       for (std::size_t i = 0; i < d.pattern.size(); ++i)
         os << (i ? ", " : "") << d.pattern[i];

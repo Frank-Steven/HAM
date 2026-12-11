@@ -1,3 +1,14 @@
+// 显式模块依赖（0x00 §模块：文件即组合，不允许自由变元）
+{...} = import ("./array.ham")
+{...} = import ("./box.ham")
+{...} = import ("./call.ham")
+{...} = import ("./cat.ham")
+{...} = import ("./env.ham")
+{...} = import ("./instr.ham")
+{...} = import ("./lexer.ham")
+{...} = import ("./parser.ham")
+{...} = import ("./state.ham")
+
 // ---- 表达式求值（兼编译期建图）----
 
 evalIf = (st, envId, node) =>
@@ -82,9 +93,29 @@ dropIdx <- (arr, skip, i, acc) =>
   if (i >= Array.length(arr)) acc
   else dropIdx(arr, skip, i + 1, if (i == skip) acc else acc + [arr[i]])
 
-lookupLazy = (st, name) =>
+// 全提取声明（{...} = rhs）的键静态未知：按名查找未命中时逐个强制，
+// 绑定其全部键后重查（对齐 seed 的 dynPatterns 机制）
+lastAllIdx <- (lazy, i, best) -> Int =>
+  if (i >= Array.length(lazy)) best
+  else lastAllIdx(lazy, i + 1, if (lazy[i].all == true) i else best)
+
+forceAllDecl = (st, idx) =>
+  let { d = st.lazy[idx], st1 = st <| { lazy = dropIdx(st.lazy, idx, 0, []) } } in
+  let {
+    st1u = if (d.usafe == true) st1 <| { usafe = true } else st1,
+    r = evalE(st1u, 0, d.value),
+    st2 = if (r.v.tag == "comb") bindComb(r.st, 0, r.v.items, 0)
+    else stEmit(r.st, "; ERROR: 全提取声明的右侧须为编译期可求值的组合"),
+    st2r = st2 <| { usafe = st1.usafe }
+  } in st2r
+
+lookupLazy <- (st, name) =>
   let { idx = lastDeclIdx(st.lazy, name, 0, 0 - 1) } in
-  if (idx < 0) { st = st, v = {} }
+  if (idx < 0)
+    let { aidx = lastAllIdx(st.lazy, 0, 0 - 1) } in
+    if (aidx < 0) { st = st, v = {} }
+    else let { st1 = forceAllDecl(st, aidx), cur = envLookup(st1, 0, name) } in
+      if (cur == {}) lookupLazy(st1, name) else { st = st1, v = cur }
   else let { d = st.lazy[idx], st1 = st <| { lazy = dropIdx(st.lazy, idx, 0, []) } } in
     if (Array.length(d.pattern) > 0)
       let {
@@ -396,7 +427,14 @@ evalProject = (st, obj, key) =>
     // eval 全函数语义：非组合投影得 {}（Int/String 等无键可投）
   else { st = st, v = emptyV }
 
-// ---- 顶层 import 声明展开（include 语义，0x02 §模块）----
+// ---- 模块展开与文件闭合检查（include 语义，0x00/0x02 §模块）----
+//
+// 规则（0x00 §模块）：
+// - 文件即组合：不允许自由变元，文件引用的每个名字必须由本文件的键、
+//   {...} = import 引入的模块键、或内建提供（嵌套组合不受影响）
+// - 组合提取语法 {...} = rhs：不管组合里有什么，全部键提取；
+//   .ham 模块导入必须用这个形式（键提取 { a } = import("./m.ham") 报错）
+// - 裸 import 声明已移除（parser 产出 badimport，此处统一报错）
 
 // 展开以编译期 readFile 神谕解析（本绑定使本文件自包含；与驱动/测试尾的同名
 // 绑定等价，惰性环境下重复绑定无害）
@@ -410,49 +448,268 @@ strTakeN <- (s, n, i, acc) => if (i >= n) acc else strTakeN(s, n, i + 1, acc + s
 
 dirNameOf = s => let { l = strLastSlash(s, 0, 0 - 1) } in if (l < 0) "" else strTakeN(s, l, 0, "")
 
-joinPath = (dir, p) => if ((dir == "") || (p[0] == '/')) p else dir + "/" + p
+// 路径规范化：消除 "" / "." 段与可配对的 ".."（对齐 seed 的 normalizePath）。
+// 不做规范化时 dirNameOf 与 joinPath 往复会累积 "./" 前缀——带环的模块图里
+// 同一文件的记忆化键逐轮变长、去重永不命中，加载发散（无限循环）
+splitSegs <- (s, i, cur, acc) =>
+  if (i >= Array.length(s)) acc + [cur]
+  else if (s[i] == '/') splitSegs(s, i + 1, "", acc + [cur])
+  else splitSegs(s, i + 1, cur + s[i], acc)
+
+normSegs <- (segs, i, acc) =>
+  if (i >= Array.length(segs)) acc
+  else let { s = segs[i], n = Array.length(acc) } in
+    if ((s == "") || (s == ".")) normSegs(segs, i + 1, acc)
+    else if ((s == "..") && (n > 0) && (! (acc[n - 1] == "..")))
+      normSegs(segs, i + 1, arrTakeN(acc, n - 1, 0, []))
+    else normSegs(segs, i + 1, acc + [s])
+
+joinSegs <- (segs, i, acc) =>
+  if (i >= Array.length(segs)) acc
+  else joinSegs(segs, i + 1, acc + (if (i == 0) "" else "/") + segs[i])
+
+normalizePath = p =>
+  let { body = joinSegs(normSegs(splitSegs(p, 0, "", []), 0, []), 0, "") } in
+  if (body == "") (if (p[0] == '/') "/" else ".")
+  else (if (p[0] == '/') "/" else "") + body
+
+joinPath = (dir, p) => normalizePath(if ((dir == "") || (p[0] == '/')) p else dir + "/" + p)
 
 endsHam = s =>
   let { n = Array.length(s) } in
   if (n < 4) false
   else (s[n - 4] == '.') && (s[n - 3] == 'h') && (s[n - 2] == 'a') && (s[n - 1] == 'm')
 
+// 声明右侧恰为 import("<字面量>") 时取出路径，否则 ""（缺失键投影得 {}，判等为空为假）
+importPathOf = v =>
+  if ((v.kind == "call") && (v.func.kind == "ident") && (v.func.name == "import") && (Array.length(v.args) == 1) && (v.args[0].kind == "str"))
+    v.args[0].text
+  else ""
+
 // DFS 前序拼接；seen 记忆化去重（环按已见跳过，惰性绑定下不影响正确性）；
-// 文件读取失败 / 非 .ham 路径 → 类型错误注释
+// 优先命中闭合预检缓存的模块 AST（st.mods），未缓存回退读文件；
+// 文件读取失败 → 类型错误注释（调用点已保证 .ham 路径）
 expandImport = (st, path, dir, seen) =>
   let { full = joinPath(dir, path) } in
   if (member(full, seen)) { st = st, decls = [], seen = seen }
-  else if (! endsHam(path))
-    {
-      st = stEmit(
-        st,
-        "; ERROR: 顶层 import 声明须为 .ham 文件路径: " + path + "（神谕模块用绑定形式 { os } = import(\"os\")）"
-      ),
-      decls = [],
-      seen = seen
-    }
-  else
-    // f 是神谕令牌组合，成功时 f.value 为文件内容字符串、失败为 {}
-    // （f == {} 不成立：非空组合与 {} 判等为 {}，会被 truthy 当假而漏检）
-    let { f = os.readFile(full) } in
-    if (f.value == {})
-      { st = stEmit(st, "; ERROR: 无法打开模块文件 " + full), decls = [], seen = seen + [full] }
-    else let { prog = parse(tokenize(f.value)) } in
-      expandDecls(st, prog.decls, dirNameOf(full), seen + [full], [], 0)
+  else let { r = if (st.mods == {}) { hit = false, m = {} } else findMod(st.mods, full, 0) } in
+    if (r.hit) expandDecls(st, r.m.decls, dirNameOf(full), seen + [full], [], 0)
+    else
+      // f 是神谕令牌组合，成功时 f.value 为文件内容字符串、失败为 {}
+      // （f == {} 不成立：非空组合与 {} 判等为 {}，会被 truthy 当假而漏检）
+      let { f = os.readFile(full) } in
+      if (f.value == {})
+        { st = stEmit(st, "; ERROR: 无法打开模块文件 " + full), decls = [], seen = seen + [full] }
+      else let { prog = parse(tokenize(f.value)) } in
+        expandDecls(st, prog.decls, dirNameOf(full), seen + [full], [], 0)
 
 expandDecls <- (st, decls, dir, seen, acc, i) =>
   if (i >= Array.length(decls)) { st = st, decls = acc, seen = seen }
-  else if (decls[i].kind == "importdecl")
-    let { e = expandImport(st, decls[i].path, dir, seen) } in
-    expandDecls(e.st, decls, dir, e.seen, acc + e.decls, i + 1)
-  else expandDecls(st, decls, dir, seen, acc + [decls[i]], i + 1)
+  else let { d = decls[i], ip = if (d.kind == "decl") importPathOf(d.value) else "" } in
+    if (d.kind == "badimport")
+      expandDecls(
+        stEmit(st, "; ERROR: 裸 import 声明已移除：文件导入须写作 {...} = import (\"" + d.path + "\")"),
+        decls, dir, seen, acc, i + 1
+      )
+    else if ((d.all == true) && (! (ip == "")) && endsHam(ip))
+      let { e = expandImport(st, ip, dir, seen) } in
+      expandDecls(e.st, decls, dir, e.seen, acc + e.decls, i + 1)
+    else if ((! (ip == "")) && endsHam(ip))
+      expandDecls(
+        stEmit(st, "; ERROR: 文件模块导入须用 {...} 全提取（0x00 §模块）: " + ip),
+        decls, dir, seen, acc, i + 1
+      )
+    else expandDecls(st, decls, dir, seen, acc + [d], i + 1)
+
+// ---- 文件闭合检查（0x00：文件即组合，不允许自由变元）----
+//
+// 与 seed main.cpp 的 ClosedChecker 对齐：作用域 = 内建 ∪ 传递可达模块的自有键；
+// 组合字面量键互为兄弟作用域；where 右侧键约束左侧；let 组合键约束体；
+// lambda 形参/解构键与泛型参数绑定；v0 限制：全提取参数 ({...}) 的键静态未知，
+// 跳过该 lambda 体检查；全提取右侧非 import 神谕（os/unsafe）时键不参与作用域。
+
+builtinNames = [
+  "Int", "Float", "Char", "Bool", "String", "Nothing", "Anything", "Any", "Something",
+  "Sth", "Empty", "Function", "Set", "Array", "Num", "import", "str", "code", "typeof"
+]
+
+// 闭合检查的作用域表示：首字符码分桶（32 桶）的名字数组的数组。
+// 全模块图的检查作用域达数百个名字，逐标识符线性 member 是平方瓶颈
+// （解释执行的阶段 A 因此超时）；桶内仍线性 member，桶长 ≈ 总数/32
+scpNew <- (i, acc) => if (i >= 32) acc else scpNew(i + 1, acc + [[]])
+
+scpBkt = x => code(x[0]) % 32
+
+scpAdd <- (bkts, names, i) =>
+  if (i >= Array.length(names)) bkts
+  else let { b = scpBkt(names[i]) } in
+    scpAdd(Array.modify(bkts, b, bkts[b] + [names[i]]), names, i + 1)
+
+scpHas = (bkts, x) => member(x, bkts[scpBkt(x)])
+
+bindKeys <- (binds, acc, i) =>
+  if (i >= Array.length(binds)) acc else bindKeys(binds, acc + [binds[i].key], i + 1)
+
+genNames <- (gen, acc, i) =>
+  if (i >= Array.length(gen)) acc else genNames(gen, acc + [gen[i].name], i + 1)
+
+paramScope <- (params, acc, i) =>
+  if (i >= Array.length(params)) acc
+  else let { p = params[i] } in
+    paramScope(params, acc + (if (p.name == "") [] else [p.name]) + p.keys, i + 1)
+
+hasAllParam <- (params, i) =>
+  if (i >= Array.length(params)) false
+  else if (params[i].all == true) true else hasAllParam(params, i + 1)
+
+fvxList <- (nodes, scope, errs, i) =>
+  if (i >= Array.length(nodes)) errs
+  else fvxList(nodes, scope, fvxExpr(nodes[i], scope, errs), i + 1)
+
+fvxExpr <- (node, scope, errs) =>
+  if (node.kind == "ident")
+    if ((node.name == "_") || scpHas(scope, node.name) || member(node.name, errs)) errs
+    else errs + [node.name]
+  else if (node.kind == "comb")
+    fvxList(Array.map(node.binds, b => b.value), scpAdd(scope, bindKeys(node.binds, [], 0), 0), errs, 0)
+  else if (node.kind == "enumcat") fvxList(node.items, scope, errs, 0)
+  else if (node.kind == "array") fvxList(node.items, scope, errs, 0)
+  else if (node.kind == "condcat") fvxExpr(node.pred, scope, errs)
+  else if (node.kind == "unary") fvxExpr(node.operand, scope, errs)
+  else if (node.kind == "binary")
+    (
+      if (node.op == "where")
+        let {
+          ks = if (node.rhs.kind == "comb") bindKeys(node.rhs.binds, [], 0) else [],
+          e1 = fvxExpr(node.rhs, scope, errs)
+        } in fvxExpr(node.lhs, scpAdd(scope, ks, 0), e1)
+      else let { e1 = fvxExpr(node.lhs, scope, errs) } in fvxExpr(node.rhs, scope, e1)
+    )
+  else if (node.kind == "lambda")
+    (
+      if (hasAllParam(node.params, 0)) errs
+      else fvxExpr(
+        node.body,
+        scpAdd(scpAdd(scope, paramScope(node.params, [], 0), 0), genNames(node.gen, [], 0), 0),
+        errs
+      )
+    )
+  else if (node.kind == "call")
+    let { e1 = fvxExpr(node.func, scope, errs) } in fvxList(node.args, scope, e1, 0)
+  else if (node.kind == "spread") fvxExpr(node.value, scope, errs)
+  else if (node.kind == "project") fvxExpr(node.obj, scope, errs)
+  else if (node.kind == "index")
+    let { e1 = fvxExpr(node.obj, scope, errs) } in fvxExpr(node.idx, scope, e1)
+  else if (node.kind == "if")
+    let { e1 = fvxExpr(node.cond, scope, errs), e2 = fvxExpr(node.then, scope, e1) } in
+    fvxExpr(node.els, scope, e2)
+  else if (node.kind == "let")
+    let {
+      ks = if (node.comb.kind == "comb") bindKeys(node.comb.binds, [], 0) else [],
+      e1 = fvxExpr(node.comb, scope, errs)
+    } in fvxExpr(node.body, scpAdd(scope, ks, 0), e1)
+  else errs
+
+fvxDecls <- (decls, scope, errs, i) =>
+  if (i >= Array.length(decls)) errs
+  else let { d = decls[i] } in
+    if (d.kind == "decl") fvxDecls(decls, scope, fvxExpr(d.value, scope, errs), i + 1)
+    else fvxDecls(decls, scope, errs, i + 1)
+
+checkFile = (st, path, decls, scope) =>
+  let { errs = fvxDecls(decls, scope, [], 0) } in
+  if (Array.length(errs) == 0) st
+  else stEmit(
+    st,
+    "; ERROR: 文件 " + path + " 存在自由变元（0x00：文件即组合，所有键必须立刻定义）: " +
+    joinNames(errs) + " —— 若名字来自其他模块，用 {...} = import (\"./模块.ham\") 引入"
+  )
+
+// ---- 模块图加载（闭合检查的预检；AST 缓存进 st.mods 供展开复用）----
+
+// 命中标志显式返回（不用 {} 哨兵判等：解释态 comb == {} 得 {} 使 ! 取反分歧，
+// 两种执行模式须走同一分支）
+findMod <- (mods, path, i) =>
+  if (i >= Array.length(mods)) { hit = false, m = {} }
+  else if (mods[i].path == path) { hit = true, m = mods[i] } else findMod(mods, path, i + 1)
+
+memberMod <- (mods, path, i) =>
+  if (i >= Array.length(mods)) false
+  else if (mods[i].path == path) true else memberMod(mods, path, i + 1)
+
+// 文件的 .ham 导入边（仅 {...} 全提取形式；键提取/普通声明的 .ham 导入由展开期报错）
+modImps <- (decls, dir, acc, i) =>
+  if (i >= Array.length(decls)) acc
+  else let { d = decls[i], ip = if (d.kind == "decl") importPathOf(d.value) else "" } in
+    if ((d.all == true) && (! (ip == "")) && endsHam(ip))
+      modImps(decls, dir, acc + [joinPath(dir, ip)], i + 1)
+    else modImps(decls, dir, acc, i + 1)
+
+loadGraphDecls <- (st, path, decls, dir, mods) =>
+  if (memberMod(mods, path, 0)) { st = st, mods = mods }
+  else let { imps = modImps(decls, dir, [], 0) } in
+    loadGraphFiles(st, imps, mods + [{ path = path, decls = decls, imps = imps }], 0)
+
+loadGraphFiles <- (st, imps, mods, i) =>
+  if (i >= Array.length(imps)) { st = st, mods = mods }
+  else let { e = loadGraphFile(st, imps[i], mods) } in loadGraphFiles(e.st, imps, e.mods, i + 1)
+
+loadGraphFile <- (st, full, mods) =>
+  if (memberMod(mods, full, 0)) { st = st, mods = mods }
+  else let { f = os.readFile(full) } in
+    // 读取失败交给展开期统一报错（避免重复消息），图中略去该节点
+    if (f.value == {}) { st = st, mods = mods }
+    else let { prog = parse(tokenize(f.value)) } in
+      loadGraphDecls(st, full, prog.decls, dirNameOf(full), mods)
+
+// 文件自有键：普通声明名 + 键提取模式 + 神谕全提取（os/unsafe）的已知键
+ownKeysOf <- (decls, acc, i) =>
+  if (i >= Array.length(decls)) acc
+  else let { d = decls[i] } in
+    if (! (d.kind == "decl")) ownKeysOf(decls, acc, i + 1)
+    else if (d.all == true)
+      let { ip = importPathOf(d.value) } in
+      ownKeysOf(
+        decls,
+        if (ip == "os") acc + ["os"] else (if (ip == "unsafe") acc + ["u"] else acc),
+        i + 1
+      )
+    else ownKeysOf(decls, acc + d.pattern + (if (d.name == "") [] else [d.name]), i + 1)
+
+reachMods <- (mods, path, acc) =>
+  if (member(path, acc)) acc
+  else let { r = findMod(mods, path, 0) } in
+    if (r.hit) reachList(mods, r.m.imps, acc + [path], 0) else acc
+
+reachList <- (mods, imps, acc, i) =>
+  if (i >= Array.length(imps)) acc
+  else reachList(mods, imps, reachMods(mods, imps[i], acc), i + 1)
+
+scopeOf <- (mods, paths, acc, i) =>
+  if (i >= Array.length(paths)) acc
+  else let { r = findMod(mods, paths[i], 0) } in
+    if (r.hit) scopeOf(mods, paths, acc + ownKeysOf(r.m.decls, [], 0), i + 1)
+    else scopeOf(mods, paths, acc, i + 1)
+
+checkMods <- (st, mods, i) =>
+  if (i >= Array.length(mods)) st
+  else let {
+    m = mods[i],
+    r = reachMods(mods, m.path, []),
+    scope = scpAdd(scpNew(0, []), builtinNames + scopeOf(mods, r, [], 0), 0)
+  } in checkMods(checkFile(st, m.path, m.decls, scope), mods, i + 1)
 
 // ---- 入口与组装 ----
 
 runCompile = (st, prog, ent) =>
+  // 闭合预检：加载模块图（入口内存源 + runtime.ham + 传递 .ham 依赖）逐文件
+  // 检查自由变元；图节点缓存进 st.mods，展开期复用 AST 避免重复读文件/解析。
   // runtime.ham 自动并入（编译只需指定入口 monad 表达式），与用户声明共用去重表
   let {
-    rt = expandImport(st, "runtime.ham", "", []),
+    g0 = loadGraphDecls(st, "<入口>", prog.decls, "", []),
+    g1 = loadGraphFile(g0.st, "runtime.ham", g0.mods),
+    stC = checkMods(g1.st, g1.mods, 0) <| { mods = g1.mods },
+    rt = expandImport(stC, "runtime.ham", "", []),
     ex = expandDecls(rt.st, prog.decls, "", rt.seen, [], 0),
     st1 = ex.st <| { lazy = rt.decls + ex.decls }
   } in

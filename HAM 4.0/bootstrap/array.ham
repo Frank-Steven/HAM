@@ -1,3 +1,13 @@
+// 显式模块依赖（0x00 §模块：文件即组合，不允许自由变元）
+{...} = import ("./box.ham")
+{...} = import ("./call.ham")
+{...} = import ("./cat.ham")
+{...} = import ("./env.ham")
+{...} = import ("./eval.ham")
+{...} = import ("./instr.ham")
+{...} = import ("./lexer.ham")
+{...} = import ("./state.ham")
+
 // ---- 数组与字符串的运行时操作（形状 A 稠密降级）----
 
 isStrLit = v => (v.tag == "strc") || (v.tag == "charc")

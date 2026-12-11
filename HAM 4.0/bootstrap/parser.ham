@@ -1,3 +1,6 @@
+// 显式模块依赖（0x00 §模块：文件即组合，不允许自由变元）
+{...} = import ("./lexer.ham")
+
 // ===== HAM 4.0 seed 语法器（HAM 自描述，v0）=====
 // 输入：lexer.ham 的 token 数组；输出：AST 组合。运行于 hamc --eval（bootstrap 阶段一）
 //
@@ -10,7 +13,9 @@
 //   combcat { kind, fields }（field = {key, cat}） enumcat { kind, items }
 //   array { kind, items }   let { kind, comb, body }
 //   empty {} 节点 = { kind = "empty" }；struct () = { kind = "struct" }
-//   decl { kind = "decl", name, pattern, rec, value }   program { kind = "program", decls }
+//   decl { kind = "decl", name, pattern, rec, value }（全提取 all = true）
+//   badimport { kind = "badimport", path }（裸 import 已移除，展开期报错）
+//   program { kind = "program", decls }
 //
 // 已知简化（v0）：
 // - 不处理泛型 <T: C>、参数包、条件范畴、多面值（seed 也不支持其求值）
@@ -144,9 +149,14 @@ paramOne = (toks, i) =>
       else { ok = false, param = { name = "", cat = "", keys = [], pack = false }, i = i }
     )
   else if (t.text == "{")
-    let { s = scanKeys(toks, j + 1, []) } in
-    if (s.ok) { ok = true, param = { name = "", cat = "", keys = s.keys, pack = false }, i = s.i }
-    else { ok = false, param = { name = "", cat = "", keys = [], pack = false }, i = i }
+    (
+      if ((peekTok(toks, j + 1).text == "...") && (peekTok(toks, j + 2).text == "}"))
+        // 全提取参数 ({...})：实参组合的全部键绑定（0x00 §模式；与条件范畴 {...| f} 无冲突）
+        { ok = true, param = { name = "", cat = "", keys = [], pack = false, all = true }, i = j + 3 }
+      else let { s = scanKeys(toks, j + 1, []) } in
+        if (s.ok) { ok = true, param = { name = "", cat = "", keys = s.keys, pack = false }, i = s.i }
+        else { ok = false, param = { name = "", cat = "", keys = [], pack = false }, i = i }
+    )
   else { ok = false, param = { name = "", cat = "", keys = [], pack = false }, i = i }
 
 tryParams <- (toks, i, acc) =>
@@ -356,14 +366,25 @@ parseDecl = (toks, i) =>
     // unsafe 是 seed 词法保留字，不能作组合键名，AST 字段记为 usafe
     { i = d.i, node = d.node <| { usafe = true } }
   else if ((t.kind == "ident") && (t.text == "import") && (peekTok(toks, i + 1).text == "(") && (peekTok(toks, i + 2).kind == "string") && (peekTok(toks, i + 3).text == ")"))
-    // 顶层 import 声明：include 语义（0x02 §模块），compile 求值前展开。
+    // 裸 import 声明已移除（0x00 §模块）：文件导入须写作 {...} = import ("路径")；
+    // 解析为 badimport 节点，由编译期展开统一报错（容错惯例：解析不中断）。
     // 注意：组合字面量的兄弟值以组合自身键解析（{ i = ..., node = ... i ... } 里
     // node 的 i 是组合键而非外层参数），peek 必须先提到 let 里
     let { s2 = peekTok(toks, i + 2) } in
-    { i = i + 4, node = { kind = "importdecl", path = s2.text } }
+    { i = i + 4, node = { kind = "badimport", path = s2.text } }
   else if (t.text == "{")
-    let { s = scanKeys(toks, i + 1, []), e = parseBinary(toks, s.i + 1, 0) } in
-    { i = e.i, node = { kind = "decl", name = "", pattern = s.keys, rec = false, value = e.node } }
+    (
+      if ((peekTok(toks, i + 1).text == "...") && (peekTok(toks, i + 2).text == "}"))
+        // 全提取声明 {...} = rhs：不管组合里有什么，全部键提取（0x00 §模块）
+        let { e = parseBinary(toks, i + 4, 0) } in
+        {
+          i = e.i,
+          node = { kind = "decl", name = "", pattern = [], all = true, rec = false, value = e.node }
+        }
+      else
+        let { s = scanKeys(toks, i + 1, []), e = parseBinary(toks, s.i + 1, 0) } in
+        { i = e.i, node = { kind = "decl", name = "", pattern = s.keys, rec = false, value = e.node } }
+    )
   else let { e = parseBinary(toks, i + 2, 0) } in
     {
       i = e.i,
@@ -391,7 +412,8 @@ joinNodes <- arr =>
 joinNames = arr => Array.fold(arr, "", (acc, s) => if (acc == "") s else acc + ", " + s)
 
 showParam = p =>
-  if (Array.length(p.keys) > 0) "{" + joinNames(p.keys) + "}"
+  if (p.all == true) "{...}"
+  else if (Array.length(p.keys) > 0) "{" + joinNames(p.keys) + "}"
   else if (p.cat == "") p.name else p.name + ": " + p.cat
 
 showParams = arr =>
@@ -408,10 +430,11 @@ showFields = arr =>
   Array.fold(arr, "", (acc, f) => if (acc == "") showField(f) else acc + ", " + showField(f))
 
 showDecl = d =>
-  if (d.kind == "importdecl") "import(\"" + d.path + "\")"
+  if (d.kind == "badimport") "import(\"" + d.path + "\")"
   else (if (d.usafe == true) "unsafe " else "") +
     (
-      if (Array.length(d.pattern) > 0) "{" + joinNames(d.pattern) + "} = " + showAst(d.value)
+      if (d.all == true) "{...} = " + showAst(d.value)
+      else if (Array.length(d.pattern) > 0) "{" + joinNames(d.pattern) + "} = " + showAst(d.value)
       else d.name + (if (d.rec) " <- " else " = ") + showAst(d.value)
     )
 

@@ -1,3 +1,13 @@
+// 显式模块依赖（0x00 §模块：文件即组合，不允许自由变元）
+{...} = import ("./array.ham")
+{...} = import ("./box.ham")
+{...} = import ("./call.ham")
+{...} = import ("./cat.ham")
+{...} = import ("./env.ham")
+{...} = import ("./eval.ham")
+{...} = import ("./lexer.ham")
+{...} = import ("./state.ham")
+
 // ---- 指令发射 ----
 
 arithInstr = (op, isF) =>

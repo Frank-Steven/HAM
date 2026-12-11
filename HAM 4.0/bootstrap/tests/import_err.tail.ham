@@ -1,7 +1,11 @@
-// 顶层 import 声明的错误模型（0x02 §模块），golden 锁定 IR 中的 ERROR 注释：
+// 文件模块导入的错误模型（0x00 §模块），golden 锁定 IR 中的 ERROR 注释：
 // - 模块文件不存在 → 类型错误注释
-// - 裸 import("os") 声明（神谕模块不是文件）→ 类型错误注释
-import ("../compiler.ham")
+// - 键提取 { a } = import ("./m.ham") → 文件模块须用 {...} 全提取
+// - 裸 import 声明 → 已移除，须写作 {...} = import ("路径")
+{...} = import ("../compiler.ham")
 { os } = import ("os")
-src = "import(\"./tests/no_such_module.ham\")\n" + "import(\"os\")\n" + "main = 1\n"
+src =
+  "{...} = import (\"./tests/no_such_module.ham\")\n" +
+  "{ a } = import (\"./tests/import_helper.ham\")\n" +
+  "import (\"./tests/import_helper.ham\")\n" + "main = 1\n"
 main = os.output(compile(src, "main"))

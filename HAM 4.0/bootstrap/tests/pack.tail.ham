@@ -1,4 +1,4 @@
-import ("../compiler.ham")
+{...} = import ("../compiler.ham")
 // 参数包（0x00 §0x04）：...rest 吸收多余实参为数组；.... 在严格匹配下退化为 ...；
 // spread 调用 f(args...) 展开数组为逐个实参；函数链 spread 走运行时分派
 // （长度守卫 + 命中调用 + <| 覆写合并）

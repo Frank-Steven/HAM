@@ -170,6 +170,18 @@ V Evaluator::evalProgram(const ast::Program& prog) {
   auto result = std::make_shared<Value>();
   CombV out;
   for (const auto& decl : prog.decls) {
+    if (decl.extractAll) {
+      // 全提取声明 {...} = comb
+      V v = eval(*decl.value, top);
+      auto* comb = std::get_if<CombV>(&v->v);
+      if (!comb)
+        failAt(decl.line, decl.col, "type error: 全提取声明的右侧不是组合");
+      for (auto& [k, item] : comb->items) {
+        top->define(k, item);
+        out.set(k, item);
+      }
+      continue;
+    }
     if (!decl.pattern.empty()) {
       // 提取声明 {x, y} = comb
       V v = eval(*decl.value, top);
@@ -687,6 +699,14 @@ V Evaluator::callValue(const V& fn, std::vector<V> args, std::size_t line,
   child->parent = f->env;
   for (std::size_t i = 0; i < lam->params.size(); ++i) {
     const ast::Param& p = lam->params[i];
+    if (p.extractAll) {
+      // 全提取解构参数 ({...})
+      auto* comb = std::get_if<CombV>(&args[i]->v);
+      if (!comb)
+        failAt(line, col, "type error: 解构参数要求组合实参");
+      for (auto& [k, item] : comb->items) child->define(k, item);
+      continue;
+    }
     if (!p.keys.empty()) {
       // 组合解构参数 ({x, y})
       auto* comb = std::get_if<CombV>(&args[i]->v);
@@ -973,7 +993,9 @@ V Evaluator::emitProgram(const ast::Program& prog, const std::string& entry,
   ir_ = &ir;
   compileEnv_ = rootEnv();
   for (const auto& decl : prog.decls) {
-    if (!decl.pattern.empty()) {
+    if (decl.extractAll) {
+      dynPatterns_.push_back(&decl);
+    } else if (!decl.pattern.empty()) {
       for (const auto& key : decl.pattern) lazyDecls_[key].push_back(&decl);
     } else {
       lazyDecls_[decl.name].push_back(&decl);
@@ -987,7 +1009,29 @@ V Evaluator::emitProgram(const ast::Program& prog, const std::string& entry,
 
 V Evaluator::lookupLazy(const std::string& name) {
   auto it = lazyDecls_.find(name);
-  if (it == lazyDecls_.end() || it->second.empty()) return nullptr;
+  if (it == lazyDecls_.end() || it->second.empty()) {
+    // 全提取声明的键静态未知：未命中时按声明顺序强制一次后重查
+    if (!dynPatterns_.empty()) {
+      auto pending = std::move(dynPatterns_);
+      dynPatterns_.clear();
+      for (auto* d : pending) {
+        V v = eval(*d->value, compileEnv_);
+        auto* comb = std::get_if<CombV>(&v->v);
+        if (!comb)
+          failAt(d->line, d->col,
+                 "type error: 全提取声明的右侧须为编译期可求值的组合");
+        for (auto& [k, item] : comb->items) {
+          compileEnv_->define(k, item);
+          dynNames_.insert(k);
+        }
+      }
+      it = lazyDecls_.find(name);
+    }
+    if (it == lazyDecls_.end() || it->second.empty()) {
+      if (dynNames_.count(name)) return compileEnv_->lookup(name);
+      return nullptr;
+    }
+  }
   // 弹出最新声明：右侧表达式中的同名引用自然落到更早的声明上（覆写语义）
   const ast::Decl* d = it->second.back();
   it->second.pop_back();
@@ -1271,7 +1315,7 @@ V Evaluator::compileOrCall(const FuncV& f, std::vector<V>& args, std::size_t lin
   child->parent = f.env;
   for (std::size_t i = 0; i < lam->params.size(); ++i) {
     const ast::Param& p = lam->params[i];
-    if (!p.keys.empty())
+    if (!p.keys.empty() || p.extractAll)
       failAt(line, col, "seed: 解构参数不支持编译为 LLVM 函数");
     if (p.category) {
       CatPtr cat = tryEvalCat(*p.category, child);

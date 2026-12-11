@@ -132,25 +132,25 @@ ast::Decl Parser::parseDecl() {
   if (at(TokenKind::Ident) && peek().text == "import" &&
       peek(1).kind == TokenKind::LParen && peek(2).kind == TokenKind::String &&
       peek(3).kind == TokenKind::RParen) {
-    // 顶层 import 声明：include 语义，求值/发射前由 main.cpp 展开
-    if (decl.isUnsafe) fail("unsafe 不能修饰 import 声明");
-    take();
-    take();
-    decl.isImport = true;
-    decl.name = take().text;
-    take();
-    return decl;
+    // 裸 import 声明已移除（0x00：文件即组合，顶层不允许自由表达式）
+    fail("裸 import 声明已移除：文件导入须写作 {...} = import (\"" +
+         std::string(peek(2).text) + "\")");
   }
 
   if (at(TokenKind::LBrace)) {
-    // 提取声明：{x, y} = comb
+    // 提取声明：{x, y} = comb / 全提取 {...} = comb
     take();
-    while (!at(TokenKind::RBrace)) {
-      decl.pattern.push_back(expect(TokenKind::Ident, "key name in pattern").text);
-      if (!eat(TokenKind::Comma)) break;
-      skipNewlines();
+    if (eat(TokenKind::Ellipsis3)) {
+      decl.extractAll = true;
+      expect(TokenKind::RBrace, "全提取模式 {...} 的 '}'");
+    } else {
+      while (!at(TokenKind::RBrace)) {
+        decl.pattern.push_back(expect(TokenKind::Ident, "key name in pattern").text);
+        if (!eat(TokenKind::Comma)) break;
+        skipNewlines();
+      }
+      expect(TokenKind::RBrace, "'}'");
     }
-    expect(TokenKind::RBrace, "'}'");
     expect(TokenKind::Assign, "'='");
     decl.value = parseDeclValue();
     return decl;
@@ -429,14 +429,19 @@ ast::Param Parser::parseParam() {
     p.pack = ast::Pack::Rest;
   }
   if (at(TokenKind::LBrace)) {
-    // 组合解构参数 ({x, y})
+    // 组合解构参数 ({x, y}) / 全提取 ({...})
     take();
-    while (!at(TokenKind::RBrace)) {
-      p.keys.push_back(expect(TokenKind::Ident, "key name in pattern").text);
-      if (!eat(TokenKind::Comma)) break;
-      skipNewlines();
+    if (eat(TokenKind::Ellipsis3)) {
+      p.extractAll = true;
+      expect(TokenKind::RBrace, "全提取模式 {...} 的 '}'");
+    } else {
+      while (!at(TokenKind::RBrace)) {
+        p.keys.push_back(expect(TokenKind::Ident, "key name in pattern").text);
+        if (!eat(TokenKind::Comma)) break;
+        skipNewlines();
+      }
+      expect(TokenKind::RBrace, "'}'");
     }
-    expect(TokenKind::RBrace, "'}'");
   } else if (at(TokenKind::Ident)) {
     p.name = take().text;
   } else if (at(TokenKind::Underscore)) {

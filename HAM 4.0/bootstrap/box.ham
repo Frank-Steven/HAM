@@ -1,3 +1,9 @@
+// 显式模块依赖（0x00 §模块：文件即组合，不允许自由变元）
+{...} = import ("./cat.ham")
+{...} = import ("./env.ham")
+{...} = import ("./lexer.ham")
+{...} = import ("./state.ham")
+
 // ---- 装箱 / 拆箱（%HamValue = { i32 tag, i64 payload }）----
 
 boxLit = (st, tag, payload) =>

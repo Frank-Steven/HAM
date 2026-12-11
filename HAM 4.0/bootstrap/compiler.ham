@@ -1,13 +1,14 @@
 // compiler.ham —— HAM 4.0 自举编译器组装清单
-// 模块依赖的唯一权威清单（替代原 shell 拼接）；include 语义下顺序即定义顺序，
-// 顶层惰性绑定按名解析，重复 import 由记忆化去重
-import ("./lexer.ham")
-import ("./parser.ham")
-import ("./cat.ham")
-import ("./state.ham")
-import ("./box.ham")
-import ("./env.ham")
-import ("./array.ham")
-import ("./instr.ham")
-import ("./call.ham")
-import ("./eval.ham")
+// 模块依赖的唯一权威清单（替代原 shell 拼接）；0x00 §模块：文件导入唯一形式为
+// {...} = import ("./x.ham") 全提取（include 语义下顺序即定义顺序，
+// 顶层惰性绑定按名解析，重复导入由记忆化去重）
+{...} = import ("./lexer.ham")
+{...} = import ("./parser.ham")
+{...} = import ("./cat.ham")
+{...} = import ("./state.ham")
+{...} = import ("./box.ham")
+{...} = import ("./env.ham")
+{...} = import ("./array.ham")
+{...} = import ("./instr.ham")
+{...} = import ("./call.ham")
+{...} = import ("./eval.ham")

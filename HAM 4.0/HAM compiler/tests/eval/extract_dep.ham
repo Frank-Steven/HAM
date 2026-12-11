@@ -1,0 +1,3 @@
+// extract 用例的依赖模块
+greet = "hello from dep"
+answer = 42
