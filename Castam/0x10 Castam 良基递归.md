@@ -1,14 +1,14 @@
 # 0x10 Castam 良基递归
 
-## 为什么需要良基递归
+## 非结构递归
 
 构造子子项递归能自动确认 total，但有些递归的参数不是原值的子项。例如，自然数折半可以定义为：
 
 ```ctm
 half: Nat -> Nat
 half <- (@Z) => Z
-     <| (@S(Z)) => Z
-     <| (@S(S(k))) => S(half(k))
+  <| (@S(Z)) => Z
+  <| (@S(S(k))) => S(half(k))
 ```
 
 `half` 本身是结构递归，所以是 total。但当一个函数对 `half(n)` 递归时，递归参数不是 `n` 的构造子子项，不能再用原来的检查确认终止。
@@ -194,7 +194,7 @@ measureRec: <A: Type, B: total ((A) -> Type)>(
 ```ctm
 isOdd: Nat -> Bool
 isOdd <- (@Z) => False
-      <| (@S(k)) => not(isOdd(k))
+  <| (@S(k)) => not(isOdd(k))
 ```
 
 对大于等于 `2` 的自然数，折半结果严格变小。引理 `halfLess` 把这个事实写成命题：
@@ -271,7 +271,7 @@ LogCall = choice { LogFloor(Nat), LogFloorSucc(Nat) }
 
 double: Nat -> Nat
 double <- (@Z) => Z
-       <| (@S(k)) => S(S(double(k)))
+  <| (@S(k)) => S(S(double(k)))
 
 logMeasure: LogCall -> Nat
 logMeasure =

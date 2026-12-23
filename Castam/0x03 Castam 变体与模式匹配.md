@@ -31,11 +31,9 @@ z: MaybeInt = 42 // 类型错误，42 是 Int 而不是 MaybeInt
 Tagged = choice { Tag({ name: String, value: Int }) }
 ```
 
-变体也可以用 `newtype` 定义为独特变体类型。当 `newtype` 写在类型前面时，与组合类型一样，会给该类型一个独立的类型身份。当 `newtype` 写在构造子前面时，会让构造子全局唯一：
+变体也可以用 `newtype` 定义为独特变体类型。当 `newtype` 写在类型前面时，与组合类型一样，会给该类型一个独立的类型身份。当 `newtype` 写在构造子前面时，会让构造子全局唯一。
 
-```ctm
-Bool = newtype choice { newtype True, newtype False }
-```
+内建类型 `Bool` 本身就是名义 `choice` 类型，构造子 `True` 和 `False` 具有全局唯一身份；它由语言内置，不需要用户用 `newtype choice` 定义。
 
 > 提示：构造子前的 `newtype` 决定它是否全局唯一。类型前的 `newtype` 只决定类型身份。
 
@@ -103,18 +101,18 @@ addComb: ({ x: Int, y: Int }) -> Int =
   (point @ { x, y }) => point.x + point.y
 ```
 
-`@` 还能用于重命名键，组合字段也可以递归嵌套模式：
+组合字段也可以递归嵌套模式，并且沿用“模式在左、被匹配对象在右”的方向：
 
 ```ctm
 swap: ({ x: Int, y: Int }) -> { x: Int, y: Int } =
-  (@{ a @ x, b @ y }) => { x = b, y = a }
+  (@{ a = x, b = y }) => { x = b, y = a }
 
 firstOf: ({ value: Maybe(Int), next: Int }) -> Int =
-  (@{ value = @Some(x), next }) => x
-  <| (@{ value = @None, next }) => next
+  (@{ @Some(x) = value, next }) => x
+  <| (@{ @None = value, next }) => next
 ```
 
-组合字段写 `key = pattern` 时，字段值按 `pattern` 匹配。不写 `= pattern` 时，`key` 简写为同名变量绑定。`name @ key` 是重命名的简写。
+组合字段写 `pattern = key` 时，字段 `key` 的值按 `pattern` 匹配。省略 `= key` 时，`key` 简写为同名变量绑定（等价于 `key = key`）。`name @ key` 是重命名的简写，等价于 `name = key`，例如上面的 `swap` 也可以写成 `(@{ a @ x, b @ y })`。字段的 `pattern` 也可以是命名模式，例如 `whole @ Some(x) = value` 同时把整个字段值绑定到 `whole` 并解构出 `x`；`_ = ignored` 则忽略字段。
 
 ### 模式绑定
 
@@ -125,7 +123,7 @@ firstOf: ({ value: Maybe(Int), next: Int }) -> Int =
 @ = { x = 1, y = 2 } // x = 1, y = 2
 z@ = { a = 1, b = 2 } // z = { a = 1, b = 2 }, a = 1, b = 2
 
-let @{ a @ x, b @ y } = { x = 3, y = 4 } in
+let @{ a = x, b = y } = { x = 3, y = 4 } in
   a + b // 7
 ```
 
@@ -144,6 +142,23 @@ let @Some(n) = None else 0 in n // 0
 - `else` 分支能看见前面的 `let` 绑定，但看不见当前模式绑定的变量。
 - 成功路径和失败路径上的线性、仿射令牌都必须各自恰好使用一次。
 - 顶层的模式绑定要求模式穷尽，例如 `@ = { x = 1, y = 2 }`。`@Some(n) = None` 这种可失败模式必须改用带 `else` 的 `let` 或穷尽模式。
+
+失败分支需要拿到被匹配的值时，把 `else` 换成 `else!`。`else` 后面是普通结果值，`else!` 后面是一个从失败值到结果类型的处理器，通常写成分支 lambda：
+
+```ctm
+Res = choice { newtype Err(String), newtype Ok(Int) }
+
+work: Res -> Res =
+  r =>
+    let @Ok(value) = r else! (@Err(message)) => Err(message) in
+    Ok(value + 1)
+```
+
+- `else!` 的 `!` 必须紧贴 `else`，`let!` 的 `!` 也必须紧贴 `let`。
+- 处理器是一个函数，参数类型是 `let` 右值的类型，结果类型和 `in` 后主体的结果类型相同。
+- 处理器可以写多个分支，例如 `else! ((@Eof) => ... <| (@Failed(err)) => ...)`。
+- 分支覆盖按成功模式和处理器分支合并检查。处理器只需要覆盖成功模式没有覆盖的构造子，不需要重复覆盖左侧模式已经匹配的情况。
+- `else!` 处理器只能看见前面的 `let` 绑定和传给它的失败值，看不见成功模式的变量。
 
 穷尽检查复用 `total` 函数的覆盖检查，递归检查组合字段、`choice` 构造子和嵌套模式。缺少分支时报告编译错误。
 

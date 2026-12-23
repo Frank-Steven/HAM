@@ -17,12 +17,14 @@ Vect(0, Int) // 空
 
 ## 类型级函数
 
-`Vect` 本身就是一个类型级函数，它接受一个值（长度）和一个类型，返回一个新的类型：
+> 核心 prelude 已提供 `Vect`、`Fin`、`plus`、`replicate`、`lengthVect` 与 `SizedVect`。下面展示的这些完整定义仅用于说明归约规则；实际程序中直接使用这些名字，不要重复声明。
+
+`Vect` 本身就是一个类型级函数，它接受一个值（长度）和一个类型，返回一个新的类型。标准库中的定义如下：
 
 ```ctm
 Vect: (Nat, Type) -> Type
 Vect <- (@Z, A) => choice { Nil }
-     <| (@S(k), A) => choice { Cons(A, Vect(k, A)) }
+  <| (@S(k), A) => choice { Cons(A, Vect(k, A)) }
 ```
 
 这是一个递归定义，在结构更小的 `k` 上递归，所以递归能够终止。它让长度为 0 的向量只能取 `Nil`，而非空向量只能取 `Cons`，且 `Cons` 的尾部长度比原向量少 1。
@@ -40,12 +42,12 @@ vec2: Vect(2, Int) = Cons(4, Nil) // 类型错误，长度不匹配
 
 > 提示：`Vect(n, A)` 与 `List(A)` 都有 `Nil` 和 `Cons` 构造子。此处由期望类型区分。也可以使用 `as` 显式区分。如果无期望类型也无 `as`，就会导致歧义，从而报错。
 
-小于 `n` 的自然数 `Fin` 也可以用依赖类型表示：
+小于 `n` 的自然数 `Fin` 也由标准库提供，它的定义是：
 
 ```ctm
 Fin: Nat -> Type
 Fin <- (@Z) => Void
-    <| (@S(k)) => choice { FZ, FS(Fin(k)) }
+  <| (@S(k)) => choice { FZ, FS(Fin(k)) }
 ```
 
 `Fin(Z)` 就是 `Void`，没有构造子，也没有值。`Fin(S(k))` 有两个构造子：`FZ` 和 `FS(Fin(k))`，所以 `Fin(S(k))` 能够递归地表示小于 `S(k)` 的自然数：
@@ -62,7 +64,7 @@ two: Fin(3)  = 2
 
 ## 依赖函数
 
-依赖函数允许返回值类型依赖其参数值：
+依赖函数允许返回值类型依赖其参数值。核心 prelude 已提供下面这个 `replicate` 的定义，这里展示它来说明依赖返回类型：
 
 ```ctm
 replicate: <A: Type>(n: Nat, A) -> Vect(n, A)
@@ -99,13 +101,9 @@ index <- <A: Type>(
 
 此处 `n` 不可能为 `Z`，因为 `Fin(Z)` 是 `Void`，没有任何值可以传入 `i`，所以类型检查会在编译期就排除这种情况。`n` 至少是 `S(k)`，保证了 `lst` 至少有一个元素，从而安全地取 `@Cons(car, cdr)`。
 
-还可以把向量合并的长度写进类型：
+还可以把向量合并的长度写进类型。`plus` 已由标准库提供，下面只写 `append` 的定义：
 
 ```ctm
-plus: (Nat, Nat) -> Nat
-plus <- (@Z, b) => b
-     <| (@S(a), b) => S(plus(a, b))
-
 append: <A: Type>(n: Nat, m: Nat, Vect(n, A), Vect(m, A))
   -> Vect(plus(n, m), A)
 append <- <A: Type>(
@@ -119,10 +117,10 @@ append <- <A: Type>(
 
 > 提示：`append` 的长度只靠 `plus` 的归约，但 `plus(n, m) = plus(m, n)` 这类等式需要证明，不能仅靠归约，这会在后续章节讨论。
 
-长度本身也可以单独取出来：
+长度本身也可以单独取出来。`lengthVect` 已由标准库提供，下面展示它的定义：
 
 ```ctm
-lengthVect: <A: Type, n: erase Nat>(Vect(n, A)) -> Nat
+lengthVect: total <A: Type, n: erase Nat>(Vect(n, A)) -> Nat
 lengthVect <- <A: Type, n: erase Nat>(
   (@Nil) => Z
   <| (@Cons(_, cdr)) => S(lengthVect(cdr))
@@ -133,14 +131,14 @@ lengthVect <- <A: Type, n: erase Nat>(
 
 也正因为 `n` 被擦了，`lengthVect` 不能直接返回 `n`。它只能沿 `Nil` / `Cons` 递归，把长度重新数出来。要直接返回 `n`，就不能标 `erase`，`Vect` 的运行时表示也得保留长度。
 
-`erase` 只用在值参数上。类型级参数不用写 `erase`，它们本来就在类型层，运行时不出现。三个 `n` 的情况不一样：
+`erase` 只用在值参数上。类型级参数不用写 `erase`，它们本来就在类型层，运行时不出现。三个 `n` 的情况不一样（下面只是签名对比，这些定义都由标准库提供）：
 
 ```ctm
 // Vect 的类型级参数：天生擦除
 Vect: (Nat, Type) -> Type
 
 // lengthVect 的值参数：只用于类型，显式 erase
-lengthVect: <A: Type, n: erase Nat>(Vect(n, A)) -> Nat
+lengthVect: total <A: Type, n: erase Nat>(Vect(n, A)) -> Nat
 
 // replicate 的值参数：运行时要用，不能 erase
 replicate: <A: Type>(n: Nat, x: A) -> Vect(n, A)
@@ -148,7 +146,7 @@ replicate: <A: Type>(n: Nat, x: A) -> Vect(n, A)
 
 `Vect` 的 `n` 根本就不会进运行时。`lengthVect` 的 `n` 是值参数，但会被 `erase` 显式擦掉。`replicate` 的 `n` 要用来决定复制几次，所以留着。
 
-`index` 和 `append` 的 `n` 也是值参数，但它们参与了 `@Z` / `@S(k)` 模式匹配，不能标 `erase`。`erase` 的值不能在运行时匹配。
+`erase` 参数本身不能在运行时直接匹配（不能对 `n` 直接写 `@Z` / `@S(k)`，因为运行时没有 `n` 这个值）。但是**类型里引用了 `n` 的运行时值可以直接匹配构造子**，例如直接对 `xs: Vect(n, A)` 写 `(@Nil) => ... <| (@Cons(x, rest)) => ...`，无需把 `n` 变成运行时参数：编译器会在分支内精化下标（`Nil` 分支 `n ≡ Z`，`Cons` 分支 `n ≡ S(k)` 并恢复下标关系），分支返回类型也随之精化，`rest` 仍被识别为 `xs` 的子项，因此可以写 `total` 递归。用户自定义的同构索引族 `MyVect` 同样适用。`let @Cons(x, rest) = xs else E in ...` 这类带 `else` 的单模式 `let`（以及下标已知非空时无 `else` 的 `let`）也遵循同样的索引族精化规则。若像上面的 `index` 示例那样直接对 `n` 写 `@Z` / `@S(k)` 模式，则仍需保留 `n` 为运行时下标参数。
 
 `Fin` 的索引也一样，只用来限制取值范围，运行时只剩 `FZ` / `FS` 的整数表示。
 
@@ -161,7 +159,7 @@ PowerSource = choice { Petrol, Pedal }
 
 Vehicle: PowerSource -> Type
 Vehicle = @Pedal => choice { Bicycle }
-       <| @Petrol => choice { Car(Nat), Bus(Nat) }
+  <| @Petrol => choice { Car(Nat), Bus(Nat) }
 ```
 
 `Vehicle(Pedal)` 只有 `Bicycle`，`Vehicle(Petrol)` 有 `Car` 和 `Bus`。`refuel` 只处理 `Vehicle(Petrol)`：
@@ -169,7 +167,7 @@ Vehicle = @Pedal => choice { Bicycle }
 ```ctm
 refuel: Vehicle(Petrol) -> Vehicle(Petrol)
 refuel = @Car(_) => Car(100)
-      <| @Bus(_) => Bus(200)
+  <| @Bus(_) => Bus(200)
 ```
 
 `wheels` 则把索引细化到分支里：
@@ -177,8 +175,8 @@ refuel = @Car(_) => Car(100)
 ```ctm
 wheels: (p: PowerSource, Vehicle(p)) -> Nat
 wheels = (@Pedal, @Bicycle) => 2
-      <| (@Petrol, @Car(_)) => 4
-      <| (@Petrol, @Bus(_)) => 4
+  <| (@Petrol, @Car(_)) => 4
+  <| (@Petrol, @Bus(_)) => 4
 ```
 
 `(@Pedal, @Bicycle)` 里 `p` 是 `Pedal`，`Bicycle` 的类型是 `Vehicle(Pedal)`。`(@Petrol, ...)` 里 `p` 是 `Petrol`。这就是索引细化，即模式匹配反过来约束索引。
@@ -187,8 +185,9 @@ wheels = (@Pedal, @Bicycle) => 2
 
 依赖函数让返回类型依赖参数值，而依赖组合则允许组合后面的键依赖前面的键：
 
+`SizedVect` 已由核心 prelude 提供，类型是 `SizedVect(A) = { n: Nat, vec: Vect(n, A) }`，使用时不需要重新定义：
+
 ```ctm
-SizedVect = (A: Type) => { n: Nat, vec: Vect(n, A) }
 sized: SizedVect(Int) = { n = 3, vec = Cons(1, Cons(2, Cons(3, Nil))) }
 size: <A: Type>(SizedVect(A)) -> Nat = <A>(v) => v.n
 ```
