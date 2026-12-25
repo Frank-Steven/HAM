@@ -12,7 +12,7 @@
 | `mutual`                | 互递归定义块，返回组合                               | `c = mutual { ... }`                                  |
 | `total`                 | 函数对所有输入都正常产生结果的保证                   | 普通函数类型不作此承诺                                |
 | `refinement`            | 类型 + 谓词，用依赖组合表达                          | `{ value: A, proof: P(value) }`                       |
-| 类型命名空间            | `类型名.名字`。`@ = 类型名` 可整体打开               | 只挂在独特类型上                                      |
+| 组合展开更新            | `{ ...base, k = v }`                                 | 不可变记录更新，仅允许首项单次 `...`                  |
 | 依赖组合                | `{ n: Nat, xs: Vect(n, A) }`                         | Sigma / existential                                   |
 | 索引族                  | 用值索引的类型，如 `Vect(n, A)`、`Fin(n)`            | 索引运行时擦除                                        |
 | 类型层                  | 编译期，类型、索引、证明、类型级计算                 | 不进入运行时                                          |
@@ -24,7 +24,7 @@
 | `Unrestricted(A)`       | `A` 的每个运行时值都可以自由复制和丢弃               | 内核结构判定，证明擦除，用户不能写 `impl`             |
 | 擦除                    | 类型 / 索引 / 证明 / `erase` 值不进入运行时          | 见 0x0F                                               |
 | 神谕类型                | 运行时提供实现或编译器内置的类型                     | `Int`、`Float`、`Int32`、`Float32`、`Equal`、`World(M)(s)` |
-| `oracle` 声明           | 标记实现来自运行时、FFI 或内建的签名声明             | 可以写在 `.ctm` 或 `.d.ctm`，名字必须是普通标识符     |
+| `oracle` 声明           | 标记实现来自运行时、FFI 或内建的右值标记             | `Name: Type = oracle` 或分离 `Name = oracle`          |
 | FFI                     | 通过 oracle 声明与 `.ffi.ctm` 绑定接入宿主实现       | 见 0x12                                               |
 | 不透明神谕类型          | 签名以宇宙结尾的 oracle 类型                         | 没有构造子，通常由运行时句柄表示                      |
 | 宿主适配器              | 效果型 FFI 在宿主运行时的实现函数                    | 按 `library` 和 `symbol` 注册                         |
@@ -34,7 +34,7 @@
 | 值参数                  | `inc(x)` 的 `x`                                      | 值层                                                  |
 | 类型级参数              | `Vect(n, A)` 的 `n`                                  | 类型层，可以是 `Nat`                                  |
 | 接口                    | `interface (A: Type) => { ... }`                     | 一组方法的组合类型                                    |
-| 实例 / 实现             | `Eq(Int) = impl { ... }`                             | 接口组合值                                            |
+| 实例 / 实现             | `impl Eq(Int) = { ... }`                             | 接口组合值                                            |
 | 定义性等式              | 内核通过归约与 η 自动判断的等式                      | 记作 `≡`，`Refl` 依赖它                               |
 | 命题等式                | `Equal(x, y)` 表示 `x` 等于 `y` 的命题               | 需要程序提供证明                                      |
 | `Equal`                 | 命题等式 `Equal(x, y)`                               | 内建神谕类型（类型构造器），不是 `Eq` 接口，构造子为 `Refl` |
@@ -46,10 +46,13 @@
 | `Dec`                   | 可判定。`Yes(proof)` / `No(contra)`                  | 不是 `Bool`                                           |
 | `impossible`            | 不可能分支的标记                                     | 编译器检查分支不可达                                  |
 | `Rel`                   | 类型上的递归关系                                     | `total ((A, A) -> Type)`                              |
-| `Acc`                   | 沿某个关系不会无限递归的证据                         | `Acc(R, x)`                                           |
+| `Acc`                   | 沿某个关系不会无限递归的证据                         | `Acc(R, x)`，支持多参数，定义性证明无关               |
 | `WellFounded`           | 关系中的所有值都可访问                               | `total ((x: A) -> Acc(R, x))`                         |
-| `wfRec`                 | 一般良基递归器                                       | 经 `wfRecAcc` 对 `Acc` 归约                           |
+| `wfRec`                 | 一般良基递归器                                       | 经 `wfRecAcc` 对 `Acc` 归约，支持多参数               |
+| `wfRecUnfold`           | `wfRec` 单步展开定理                                 | 零公理库定理，依赖 `Acc` 定义性无关                   |
 | `measureRec`            | 自然数度量递归器                                     | 由 `wfRec` 派生                                       |
+| `LexNat`                | 二元自然数严格字典序关系                             | 配套 `lexLeft`、`lexRight`、`wfLexNat`                |
+| `proof` 块              | 函数后置条件/良基终止证明块与构造子擦除证明尾部       | `proof fn = { ... }`、`Ctor(...) proof { ... }`       |
 | 视图                    | 携带观察结果及其与原值关系的值                       | `Parity(n)`                                           |
 | 覆盖函数                | 为每个输入构造一个视图值                             | `parity: (n: Nat) -> Parity(n)`                       |
 | `Actor`                 | 并发计算单元                                         | `Actor(M)` 是可复制的发送句柄                         |
@@ -57,28 +60,30 @@
 | `Sender` / `Receiver`   | 通道的仿射发送/接收端点                              | 任一端点关闭后另一端返回 `Closed`                     |
 | `mailbox`               | `actor` 的消息队列                                   | 容量由运行时配置，按入队顺序处理，满时发送阻塞        |
 | 模块                    | 一个 `.ctm` 文件                                     | 文件名是模块名                                        |
-| `export` / `exportImpl` | 导出值和实现                                         | 模块最后                                              |
-| `import` / `importImpl` | 导入值和实现                                         | 字符串路径                                            |
+| `export` / `export impl` | 导出值和实现                                        | 模块最后                                              |
+| `import` / `import impl` | 导入值和实现                                        | `库:路径` 或相对路径字符串                            |
 | `project.ctm`           | 项目清单                                             | 根目录、库、入口                                      |
 | `castam`                | Castam 的统一命令行工具                              | `run`（运行）、`check`（静态检查）、`repl`、`fmt` 与 `lsp` |
 
 ## 关键字
 
-Castam 的语法关键字共 26 个。它们不能作为变量或参数绑定名（也不可以顶层重定义），但可以用作记录的字段键和投影键（如 `{ as = 1 }`、`r.as`）。模块由 `.ctm` 文件与 `project.ctm` 清单描述，没有 `module` 语句，`module` 不是关键字。
+Castam 的语法关键字共 25 个，全部为纯小写单词。它们不能作为变量或参数绑定名（也不可以顶层重定义），但可以用作组合的字段键和投影键（如 `{ as = 1 }`、`r.as`）。模块由 `.ctm` 文件与 `project.ctm` 清单描述，没有 `module` 语句，`module` 不是关键字。
 
 | 关键字                            | 用途                               | 示例                                              |
 | --------------------------------- | ---------------------------------- | ------------------------------------------------- |
-| `import` / `importImpl`           | 导入模块值 / 导入实现              | `import("src/color")`                             |
-| `export` / `exportImpl`           | 导出值 / 导出实现                  | `export { Color }`                                |
+| `import`                          | 导入模块值；配 `impl` 导入实现     | `import("std:map")`、`import impl "std:map"`      |
+| `export`                          | 导出值；配 `impl` 导出实现         | `export { Color }`、`export impl { Eq(Color) }`   |
 | `choice` / `newtype`              | 变体类型 / 名义包装与唯一构造子    | `Maybe = (A: Type) => choice { Some(A), None }`   |
-| `interface` / `impl`              | 接口声明 / 接口实现                | `Eq(Int) = impl { eq = eqInt }`                   |
-| `oracle` / `namespace`            | 运行时或内建来源声明 / 类型命名空间 | `namespace Array = { ... }`                       |
+| `interface` / `impl`              | 接口声明 / 实例与模块实例声明      | `impl Eq(Int) = { eq = eqInt }`                   |
+| `oracle`                          | 顶层绑定右值来源标记               | `cSqrt: Float -> Float = oracle`                  |
 | `mutual` / `total`                | 互递归块 / 函数正常返回保证        | `mutual { ... }`、`total (Nat -> Nat)`            |
 | `if` / `then` / `else`            | 条件表达式                         | `if b then x else y`                              |
-| `let` / `in` / `where`            | 模式绑定 / 局部绑定与命名空间打开  | `let x = 1 in x`、`x where { ... }`               |
+| `match`                           | 单值或多值模式匹配                 | `match (x) { @Some(v) => v, @None => 0 }`         |
+| `let` / `in` / `where`            | 模式绑定 / 局部组合打开            | `let x = 1 in x`、`x where { ... }`               |
 | `do`                              | 令牌穿线块                         | `do (io) { ... }`                                 |
 | `as`                              | 类型标注 / newtype 转换            | `x as Int`                                        |
 | `affine` / `linear` / `erase`     | 多重性                             | `affine World(M)(s)`                              |
+| `proof`                           | 函数证明块与构造子擦除证明尾部      | `proof f = { decreases = n => n }`                |
 | `rewrite`                         | 等式改写与顺序改写块               | `rewrite(p, x)`、`rewrite { p, x }`               |
 | `decide`                          | 用 `Dec` 判定器在编译期交出证明    | `decide(decLess(2, 5))`                           |
 | `impossible`                      | 不可能分支                         | `(@Refl) => impossible`                           |
@@ -90,6 +95,7 @@ Castam 的语法关键字共 26 个。它们不能作为变量或参数绑定名
 | `TypeUniverse`   | 宇宙层级构造器，`TypeUniverse(i): TypeUniverse(S(i))`                  |
 | `Type`           | `TypeUniverse(0)` 的简写                                               |
 | `Equal` / `Refl` | 等式类型与等式证明构造子，证明在类型检查时定义性无关                   |
+| `ensures` / `acc` / `decreases` | 顶层 `proof` 块内的子句标签，非全局关键字，出了块仍可作普通标识符 |
 | `Cast`           | 总能成功的显式类型转换接口，如 `Cast(Int, Int32)`                      |
 | `Show`           | 字符串表示接口，`show: (A) -> String`                                  |
 | 固定宽度整数     | `Int8`..`Int64`、`UInt8`..`UInt64`；转换按位截断或扩展                 |
@@ -123,20 +129,10 @@ p = { name = "ham", age = 3 }
 p.name
 ```
 
-### 类型命名空间
+### 组合展开更新
 
 ```ctm
-PIN = newtype String
-
-namespace PIN = {
-  isValid: (PIN) -> Bool
-}
-
-@ = PIN              // 全部拿进来
-@{ isValid } = PIN   // 只拿一个
-isValid("1234" as PIN)
-
-normalize = (s) => trim(toLower(s)) where String
+p2 = { ...p, age = 4 }
 ```
 
 ### 变体
@@ -176,7 +172,25 @@ erase Nat
 
 ```ctm
 Eq = interface (A: Type) => { eq: (A, A) -> Bool }
-Eq(Int) = impl { eq = eqInt }
+impl Eq(Int) = { eq = eqInt }
+```
+
+### 证明与契约
+
+```ctm
+Parity: Nat -> Type = (n) => choice {
+  Even(half: Nat) proof { Equal(plus(half, half), n) },
+  Odd(half: Nat) proof { Equal(S(plus(half, half)), n) }
+}
+
+(@Even(h) proof { p }) => ...
+
+proof f = {
+  decreases = (n) => n,
+  ensures: Equal(result, n) = lemma
+} where {
+  lemma = ...
+}
 ```
 
 ### 模块
@@ -184,10 +198,10 @@ Eq(Int) = impl { eq = eqInt }
 ```ctm
 color = import("src/color")
 @{ Color } = import("src/color")
-importImpl "src/color"
+import impl "src/color"
 
 export { Color }
-exportImpl { Eq(Color) }
+export impl { Eq(Color) }
 ```
 
 ## 章节索引
@@ -213,6 +227,7 @@ exportImpl { Eq(Color) }
 | `0x10` | 良基递归           |
 | `0x11` | 视图与依值递归     |
 | `0x12` | FFI 与宿主嵌入     |
+| `0xFC` | 最佳实践           |
 | `0xFD` | 测试与纯模型       |
 | `0xFE` | 标准库 API         |
 | `0xFF` | 术语表与索引       |

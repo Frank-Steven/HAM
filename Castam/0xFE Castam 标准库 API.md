@@ -1,14 +1,14 @@
 # 0xFE Castam 标准库 API
 
-> 提示：Castam 的核心部分自动导入，绑定名是 `std`。想限定访问就写 `std.mapList`、`std.Bool`。集合和容器在可选模块里，按需 `import("std/...")`。各章的例子里为了短，可能直接写 `length`、`head`、`append`、`tail`。标准库以本附录的接口名为准。
+> 提示：Castam 的核心部分自动导入，绑定名是 `std`。想限定访问就写 `std.mapList`、`std.Bool`。集合、容器、字符串/字符/数值辅助操作与 zipper 在可选模块里，按需 `import("std:...")`。各章的例子里为了短，可能直接写 `length`、`head`、`append`、`tail`。标准库以本附录的接口名为准。
 
 普通函数签名也可能导出编译器推断出的 total 属性。本附录在需要强调公开契约时显式写出 `total`，不把它当成每个非递归函数都必须重复的标注。
 
-编译器内建的类型名（含 `Type`，在文档中显示为 `TypeUniverse(0)`）和 106 个核心数值运算/转换内建算子的签名汇总在编辑器的只读虚拟声明文档 `builtins.d.ctm` 中。prelude 的 `oracle` 声明（如 `String.length`、`Int.parse`、`eqString`）和 prelude 普通定义则收录在 prelude 模块（`std`）的工作区索引里，跳转会进入只读的 `prelude.ctm`。这些虚拟文档都不是可导入模块，也不会发布诊断。
+编译器内建的类型名（含 `Type`，在文档中显示为 `TypeUniverse(0)`）和 106 个核心数值运算/转换内建算子的签名汇总在编辑器的只读虚拟声明文档 `builtins.d.ctm` 中。prelude 的 `oracle` 声明（如 `stringLength`、`intParse`、`eqString`）和 prelude 普通定义则收录在 prelude 模块（`std`）的工作区索引里，跳转会进入只读的 `prelude.ctm`。这些虚拟文档都不是可导入模块，也不会发布诊断。
 
 ## 失败约定
 
-预期内的缺席用 `Maybe(A)`，例如 `Int.parse`、`String.charAt` 和 `Array.getAt`。调用方可以恢复并只需要展示原因时用 `Result(A, String)`。需要按失败类别分支处理的公开接口使用具名错误类型或领域 `choice`。
+预期内的缺席用 `Maybe(A)`，例如 `std:int` 的 `parse`、`std:string` 的 `charAt` 和 `std:array` 的 `getAt`。调用方可以恢复并只需要展示原因时用 `Result(A, String)`。需要按失败类别分支处理的公开接口使用具名错误类型或领域 `choice`。
 
 运行时错误只用于前置条件违反、内部不变量破坏或不可恢复的宿主故障。运行时错误会终止程序，语言不提供捕获和栈展开。标准库公开函数如果可能触发运行时错误，必须在契约中写明触发条件和错误码。`total` 函数不能调用可能触发运行时错误的操作，除非前置条件已经由类型或契约保证。
 
@@ -41,15 +41,15 @@ TypeUniverse: (i: Nat) -> TypeUniverse(S(i))
 
 `A: TypeUniverse(i)` 且 `i ≤ j` 时，也有 `A: TypeUniverse(j)`。低层类型可以直接用于更高层。
 
-`Int` 是任意精度整数，没有溢出。`Add`、`Mul`、`Neg` 在 `Int` 上是 total。`Int.parse` 解析失败返回 `None`，除零报 `:division-by-zero` 运行时错误。
+`Int` 是任意精度整数，没有溢出。`Add`、`Mul`、`Neg` 在 `Int` 上是 total。`std:int` 的 `parse`（底层 `intParse`）解析失败返回 `None`，除零报 `:division-by-zero` 运行时错误。
 
 固定宽度整数 `Int8`、`Int16`、`Int32`、`Int64`、`UInt8`、`UInt16`、`UInt32`、`UInt64` 采用二进制补码表示；`Add`、`Mul`、`Neg` 溢出时按位宽回绕，`Div` 除零报运行时错误、有符号除法向零截断，`Mod` 与 `Div` 配套且余数符号跟随被除数，除数为 0 时同样报运行时错误。显式数值转换为 total：目标 `UIntN` 取低 N 位（补 0），目标 `IntN` 取低 N 位后按补码解释（符号扩展或截断）。字面量在编译期做范围检查。
 
 `Float` 采用 IEEE-754 binary64；`Float64` 是 `Float` 的别名。`Float32` 采用 IEEE-754 binary32。浮点除零按 IEEE-754 返回带符号无穷或 NaN，不报运行时错误。`NaN` 的比较与相等、`+0.0` 与 `-0.0` 的行为按 IEEE-754 规则定义。prelude 已经提供 `Ord(Float)` 和 `Ord(Float32)` 实例，其 `less` 直接用底层 `<`：由于 `NaN` 下 `<` 双向为假且 `==` 为假，这不是数学意义上的全序，调用方遇到 `NaN` 时需自行处理。
 
-`Char` 表示 Unicode 标量值，是内建原语类型，不是 `newtype String`。字符字面量用单引号，例如 `'a'`，支持 `\n`、`\t`、`\\`、`\'`、`\"` 转义；`String` 表示不可变字符串。两者之间通过 `String.toChars` / `String.fromChars` 转换，不能用 `as`。长度、下标、切片、空白和格式化等规则由编译器中的版本化神谕语义表（`*oracle-semantics-versions*`，当前版本标识 `:string-code-point-v1`、`:ieee-binary64-v1`、`:splitmix64-v1`、`:effect-random-v1`）固定并驱动运行时行为，具体契约写在下面对应段落中。
+`Char` 表示 Unicode 标量值，是内建原语类型，不是 `newtype String`。字符字面量用单引号，例如 `'a'`，支持 `\n`、`\t`、`\\`、`\'`、`\"` 转义；`String` 表示不可变字符串。两者之间通过 `std:string` 的 `toChars` / `fromChars`（或 prelude 的 `stringToChars` / `stringFromChars`）转换，不能用 `as`。长度、下标、切片、空白和格式化等规则由编译器中的版本化神谕语义表（`*oracle-semantics-versions*`，当前版本标识 `:string-code-point-v1`、`:ieee-binary64-v1`、`:splitmix64-v1`、`:effect-random-v1`）固定并驱动运行时行为，具体契约写在下面对应段落中。
 
-字符串与位置的横向单位要分清三套约定：`String.length` 和 `String.charAt`/`String.substring` 使用 **Unicode 码点**（0 起始下标）；编译器内部源码 `span` 使用 **1 起始行号与 1 起始码点列号**；LSP 线协议的 `position.character` 使用 **0 起始 UTF-16 code unit**（LSP 层在两者之间做显式双向换算，遇到 emoji 等增补平面字符时码点宽为 1、UTF-16 宽为 2）。
+字符串与位置的横向单位要分清三套约定：`std:string` 的 `length` 和 `charAt`/`substring` 使用 **Unicode 码点**（0 起始下标）；编译器内部源码 `span` 使用 **1 起始行号与 1 起始码点列号**；LSP 线协议的 `position.character` 使用 **0 起始 UTF-16 code unit**（LSP 层在两者之间做显式双向换算，遇到 emoji 等增补平面字符时码点宽为 1、UTF-16 宽为 2）。
 
 ## 等式与证明
 
@@ -75,7 +75,7 @@ Dec: (A: Type) -> Type
 Dec = (A: Type) => choice { Yes(A), No((A) -> Void) }
 ```
 
-上面 `rewrite` 写的是二元函数类型签名。Surface 另有顺序块语法糖 `rewrite { p1, p2, finalExpr }`（逗号分隔、允许尾逗号、至少 2 项），详尽化时展开为右嵌套的二元 `rewrite`，见 `0x0E`。编译期判定指令 `decide(expr)` 与 `DecEq` 接口见 `0x0E` 对应专节。
+上面 `rewrite` 写的是二元函数类型签名。Surface 另有顺序块语法糖 `rewrite { p1, p2, finalExpr }`（逗号分隔、允许尾逗号、至少 2 项），详尽化时展开为右嵌套的二元 `rewrite`，见 `0x0E`。编译期判定指令 `decide(expr)`、`DecEq` 接口、以及顶层函数证明块 `proof fn = { ensures: ... }`（含可选 `where { ... }`）见 `0x0E` 对应专节；构造子固定擦除证明尾部 `Ctor(...) proof { ... }` 与模式绑定 `@Ctor(...) proof { ... }` 见 `0x11`。
 
 ## 良基递归
 
@@ -143,50 +143,79 @@ measureRec: <i: Nat, j: Nat, A: TypeUniverse(i), B: total ((A) -> TypeUniverse(j
       -> B(x)
   )
 ) -> total ((x: A) -> B(x))
+
+MeasureLess2: <A: Type, B: Type>(
+  measure: total ((A, B) -> Nat), y1: A, y2: B, x1: A, x2: B
+) -> Type
+
+wfMeasure2: <A: Type, B: Type>(measure: total ((A, B) -> Nat)) ->
+  erase total ((x1: A, x2: B) ->
+    Acc((y1: A, y2: B, z1: A, z2: B) =>
+      MeasureLess2<A, B>(measure, y1, y2, z1, z2), x1, x2))
+
+LexNat: (Nat, Nat, Nat, Nat) -> Type
+lexLeft: (m1: Nat, m2: Nat, n1: Nat, n2: Nat, erase Equal(S(m1), m2)) ->
+  erase LexNat(m1, n1, m2, n2)
+lexRight: (m: Nat, n1: Nat, n2: Nat, erase Equal(S(n1), n2)) ->
+  erase LexNat(m, n1, m, n2)
+wfLexNat: erase total ((m: Nat, n: Nat) -> Acc(LexNat, m, n))
+
+wfRecAccUnfold: <A: Type, R: (A, A) -> Type, B: A -> Type>(
+  wf: (z: A) -> Acc(R, z),
+  step: (x: A, rec: (y: A, erase R(y, x)) -> B(y)) -> B(x),
+  x: A,
+  ev: Acc(R, x)
+) -> Equal(wfRecAcc(ev, step, x), step(x, (y, p) => wfRec(wf, step)(y)))
+
+wfRecUnfold: <A: Type, R: (A, A) -> Type, B: A -> Type>(
+  wf: (z: A) -> Acc(R, z),
+  step: (x: A, rec: (y: A, erase R(y, x)) -> B(y)) -> B(x),
+  x: A
+) -> Equal(wfRec(wf, step)(x), step(x, (y, p) => wfRec(wf, step)(y)))
 ```
 
-`wfRec` 是一般良基递归器。`measureRec` 是由它派生的自然数度量形式。这里显式写出了宇宙参数。教程中的签名省略这些参数。`Acc` 和 `WellFounded` 的宇宙由索引类型与关系的层级共同决定。
+`wfRec` 是一般良基递归器（支持单参数与多参数索引）。`measureRec` 是由它派生的单参数自然数度量形式，`wfMeasure2` 与 `wfLexNat` 分别用于二元自然数度量与二元自然数字典序。日常递归可直接写 `<-` 配合紧随其后的 `proof fn = { acc = ... }` 或 `proof fn = { decreases = ... }`（见 `0x10`）。这里显式写出了部分宇宙参数，教程中的签名省略这些参数。`Acc` 和 `WellFounded` 的宇宙由索引类型与关系的层级共同决定。
 
-`Acc`、`AccIntro` 和 `wfRec` 属于核心。`Rel`、`WellFounded`、`Less`、`MeasureLess` 是库定义，`wfNatLess`、`wfPred` 和 `wfMeasure` 是库定理。
+`Acc`、`AccIntro` 和 `wfRec` 属于核心。`Rel`、`WellFounded`、`Less`、`MeasureLess`、`MeasureLess2`、`LexNat` 是库定义，`wfNatLess`、`wfPred`、`wfMeasure`、`wfMeasure2`、`wfLexNat` 与 `wfRecUnfold` 是库定理。
 
 ## 列表类型
 
 ```ctm
 List <- (A: Type) => choice { Nil, Cons(A, List(A)) }
 
-mapList: <A: Type, B: Type>((A) -> B, List(A)) -> List(B)
+mapList: <A: Type, B: Type>(List(A), (A) -> B) -> List(B)
 tailList: <A: Type>(List(A)) -> Maybe(List(A))
-filter: <A: Type>((A) -> Bool, List(A)) -> List(A)
+filter: <A: Type>(List(A), (A) -> Bool) -> List(A)
 appendList: <A: Type>(List(A), List(A)) -> List(A)
 concat: <A: Type>(List(List(A))) -> List(A)
 reverse: <A: Type>(List(A)) -> List(A)
-foldl: <A: Type, B: Type>((B, A) -> B, B, List(A)) -> B
-foldr: <A: Type, B: Type>((A, B) -> B, B, List(A)) -> B
-take: <A: Type>(Nat, List(A)) -> List(A)
-drop: <A: Type>(Nat, List(A)) -> List(A)
-containsBy: <A: Type>((A, A) -> Bool, A, List(A)) -> Bool
-contains: <A: Type | Eq(A)>(A, List(A)) -> Bool
-all: <A: Type>((A) -> Bool, List(A)) -> Bool
-any: <A: Type>((A) -> Bool, List(A)) -> Bool
+foldl: <A: Type, B: Type>(List(A), B, (B, A) -> B) -> B
+foldr: <A: Type, B: Type>(List(A), B, (A, B) -> B) -> B
+take: <A: Type>(List(A), Nat) -> List(A)
+drop: <A: Type>(List(A), Nat) -> List(A)
+containsBy: <A: Type>(List(A), (A, A) -> Bool, A) -> Bool
+contains: <A: Type | Eq(A)>(List(A), A) -> Bool
+all: <A: Type>(List(A), (A) -> Bool) -> Bool
+any: <A: Type>(List(A), (A) -> Bool) -> Bool
 sort: <A: Type | Ord(A)>(List(A)) -> List(A)
-sortBy: <A: Type>((A, A) -> Bool, List(A)) -> List(A)
-sortOn: <A: Type, B: Type | Ord(B)>((A) -> B, List(A)) -> List(A)
-insertSortedBy: <A: Type>((A, A) -> Bool, A, List(A)) -> List(A)
-getAt: <A: Type>(Nat, List(A)) -> Maybe(A)
-find: <A: Type>((A) -> Bool, List(A)) -> Maybe(A)
-findIndex: <A: Type>((A) -> Bool, List(A)) -> Maybe(Nat)
-indexOf: <A: Type | Eq(A)>(A, List(A)) -> Maybe(Nat)
+sortBy: <A: Type>(List(A), (A, A) -> Bool) -> List(A)
+sortOn: <A: Type, B: Type | Ord(B)>(List(A), (A) -> B) -> List(A)
+insertSortedBy: <A: Type>(List(A), (A, A) -> Bool, A) -> List(A)
+getAt: <A: Type>(List(A), Nat) -> Maybe(A)
+find: <A: Type>(List(A), (A) -> Bool) -> Maybe(A)
+findIndex: <A: Type>(List(A), (A) -> Bool) -> Maybe(Nat)
+indexOf: <A: Type | Eq(A)>(List(A), A) -> Maybe(Nat)
 lastList: <A: Type>(List(A)) -> Maybe(A)
 initList: <A: Type>(List(A)) -> Maybe(List(A))
-partition: <A: Type>((A) -> Bool, List(A)) -> { matching: List(A), rest: List(A) }
-span: <A: Type>((A) -> Bool, List(A)) -> { matching: List(A), rest: List(A) }
+partition: <A: Type>(List(A), (A) -> Bool) -> { matching: List(A), rest: List(A) }
+span: <A: Type>(List(A), (A) -> Bool) -> { matching: List(A), rest: List(A) }
 zip: <A: Type, B: Type>(List(A), List(B)) -> List(Pair(A, B))
 unzip: <A: Type, B: Type>(List(Pair(A, B))) -> Pair(List(A), List(B))
-filterMap: <A: Type, B: Type>((A) -> Maybe(B), List(A)) -> List(B)
+filterMap: <A: Type, B: Type>(List(A), (A) -> Maybe(B)) -> List(B)
 replicateList: <A: Type>(Nat, A) -> List(A)
-iterate: <A: Type>((A) -> A, A, Nat) -> List(A)
-updateAt: <A: Type>(Nat, A, List(A)) -> Maybe(List(A))
-groupBy: <A: Type>((A, A) -> Bool, List(A)) -> List(List(A))
+iterate: <A: Type>(Nat, A, (A) -> A) -> List(A)
+updateAt: <A: Type>(List(A), Nat, A) -> Maybe(List(A))
+groupBy: <A: Type>(List(A), (A, A) -> Bool) -> List(List(A))
 range: (Int, Int) -> List(Int)
 ```
 
@@ -203,9 +232,9 @@ Pair = (A: Type, B: Type) => { first: A, second: B }
 ```ctm
 Maybe = (A: Type) => choice { Some(A), None }
 
-valueOr: <A: Type>(A, Maybe(A)) -> A
-mapMaybe: <A: Type, B: Type>((A) -> B, Maybe(A)) -> Maybe(B)
-bindMaybe: <A: Type, B: Type>((A) -> Maybe(B), Maybe(A)) -> Maybe(B)
+valueOr: <A: Type>(Maybe(A), A) -> A
+mapMaybe: <A: Type, B: Type>(Maybe(A), (A) -> B) -> Maybe(B)
+bindMaybe: <A: Type, B: Type>(Maybe(A), (A) -> Maybe(B)) -> Maybe(B)
 isSome: <A: Type>(Maybe(A)) -> Bool
 isNone: <A: Type>(Maybe(A)) -> Bool
 ```
@@ -213,9 +242,9 @@ isNone: <A: Type>(Maybe(A)) -> Bool
 ```ctm
 Result = (A: Type, E: Type) => choice { Err(E), Ok(A) }
 
-resultOr: <A: Type, E: Type>(A, Result(A, E)) -> A
-mapResult: <A: Type, B: Type, E: Type>((A) -> B, Result(A, E)) -> Result(B, E)
-bindResult: <A: Type, B: Type, E: Type>((A) -> Result(B, E), Result(A, E)) -> Result(B, E)
+resultOr: <A: Type, E: Type>(Result(A, E), A) -> A
+mapResult: <A: Type, B: Type, E: Type>(Result(A, E), (A) -> B) -> Result(B, E)
+bindResult: <A: Type, B: Type, E: Type>(Result(A, E), (A) -> Result(B, E)) -> Result(B, E)
 resultToMaybe: <A: Type, E: Type>(Result(A, E)) -> Maybe(A)
 maybeToResult: <A: Type, E: Type>(Maybe(A), E) -> Result(A, E)
 ```
@@ -309,16 +338,16 @@ Append = interface (T: Type) => {
 实例：
 
 ```ctm
-Sized(List(A)) = impl <A: Type> { length = lengthList }
-Sized(Vect(n, A)) = impl <n: Nat, A: Type> { length = lengthVect }
-Sized(Array(n, A)) = impl <n: Nat, A: Type> { length = lengthArray }
-Sized(String) = impl { length = lengthString }
+impl <A: Type> Sized(List(A)) = { length = lengthList }
+impl <n: Nat, A: Type> Sized(Vect(n, A)) = { length = lengthVect }
+impl <n: Nat, A: Type> Sized(Array(n, A)) = { length = lengthArray }
+impl Sized(String) = { length = lengthString }
 
-Head(List(A), A) = impl <A: Type> { head = headList }
-Head(Vect(n, A), A) = impl <n: Nat, A: Type> { head = headVect }
+impl <A: Type> Head(List(A), A) = { head = headList }
+impl <n: Nat, A: Type> Head(Vect(n, A), A) = { head = headVect }
 
-Tail(List(A)) = impl <A: Type> { tail = tailList }
-Append(List(A)) = impl <A: Type> { append = appendList }
+impl <A: Type> Tail(List(A)) = { tail = tailList }
+impl <A: Type> Append(List(A)) = { append = appendList }
 ```
 
 具体函数：
@@ -351,32 +380,32 @@ Listable = interface (T: Type, A: Type) => {
 实例：
 
 ```ctm
-Listable(List(A), A) = impl <A: Type> { toList = (xs) => xs }
-Listable(String, Char) = impl { toList = (s) => String.toChars(s) }
-Listable(Vect(n, A), A) = impl <n: Nat, A: Type> { toList = (xs) => toListVect(xs) }
-Listable(Array(n, A), A) = impl <n: Nat, A: Type> {
-  toList = (arr) => toListVect(Array.toVect(arr))
+impl <A: Type> Listable(List(A), A) = { toList = xs => xs }
+impl Listable(String, Char) = { toList = s => stringToChars(s) }
+impl <n: Nat, A: Type> Listable(Vect(n, A), A) = { toList = xs => toListVect(xs) }
+impl <n: Nat, A: Type> Listable(Array(n, A), A) = {
+  toList = arr => toListVect(arrayToVect(arr))
 }
 ```
 
-可选标准库容器也都有 `Listable` 实例：`Set(A)`、`Map(K, V)`、`HashMap(K, V)`、`HashSet(A)`、`Heap(A)`、`Queue(A)`、`Deque(A)`、`Stack(A)`、`Sequence(A)` 和 `ListZipper(A)`。这些实例在各自模块里，通过 `importImpl` 导出后才能在泛型上下文中使用。具体函数：
+可选标准库容器也都有 `Listable` 实例：`Set(A)`、`Map(K, V)`、`HashMap(K, V)`、`HashSet(A)`、`Heap(A)`、`Queue(A)`、`Deque(A)`、`Stack(A)`、`Sequence(A)` 和 `ListZipper(A)`。这些实例在各自模块里，通过 `import impl` 导出/引入后才能在泛型上下文中使用。具体函数：
 
 ```ctm
 toListVect: total <A: Type, n: erase Nat>(Vect(n, A)) -> List(A)
 
-foreachList: <A: Type>((A) -> affine IO -> affine IO, List(A)) -> affine IO -> affine IO
+foreachList: <A: Type>(List(A), (A, affine IO) -> affine IO, affine IO) -> affine IO
 foreach: <T: Type, A: Type | Listable(T, A)>(
-  (A) -> affine IO -> affine IO, T
-) -> affine IO -> affine IO
+  T, (A, affine IO) -> affine IO, affine IO
+) -> affine IO
 ```
 
-`foreach` 按 `toList` 的顺序依次执行回调并串接 `affine IO`；它是 `foreachList` 在 `Listable` 之上的派生函数，不属于接口方法。回调需要柯里化成 `(A) -> affine IO -> affine IO`，例如 `x => io => os.print(show(x))(io)`。
+`foreach` 按 `toList` 的顺序依次执行回调并串接 `affine IO`；它是 `foreachList` 在 `Listable` 之上的派生函数，不属于接口方法。回调采用扁平签名 `(A, affine IO) -> affine IO`，例如 `(x, io) => os.print(show(x), io)`。
 
 ## Functor、Applicative 与 Monad
 
 ```ctm
 Functor = interface (F: Type -> Type) => {
-  map: <A: Type, B: Type>((A) -> B, F(A)) -> F(B)
+  map: <A: Type, B: Type>(F(A), (A) -> B) -> F(B)
 }
 
 Applicative = interface (F: Type -> Type | Functor(F)) => {
@@ -385,62 +414,62 @@ Applicative = interface (F: Type -> Type | Functor(F)) => {
 }
 
 Monad = interface (M: Type -> Type | Applicative(M)) => {
-  flatMap: <A: Type, B: Type>((A) -> M(B), M(A)) -> M(B)
+  flatMap: <A: Type, B: Type>(M(A), (A) -> M(B)) -> M(B)
 }
 ```
 
 实例：
 
 ```ctm
-Functor(List) = impl { map = mapList }
-Functor(Maybe) = impl { map = mapMaybe }
-Functor((A: Type) => Vect(n, A)) = impl <n: Nat> { map = mapVect }
-Functor((A: Type) => Result(A, E)) = impl <E: Type> { map = mapResult }
+impl Functor(List) = { map = mapList }
+impl Functor(Maybe) = { map = mapMaybe }
+impl <n: Nat> Functor((A: Type) => Vect(n, A)) = { map = mapVect }
+impl <E: Type> Functor((A: Type) => Result(A, E)) = { map = mapResult }
 
-Monad(List) = impl { flatMap = flatMapList }
-Monad(Maybe) = impl { flatMap = flatMapMaybe }
-Monad((A: Type) => Result(A, E)) = impl <E: Type> { flatMap = flatMapResult }
+impl Monad(List) = { flatMap = flatMapList }
+impl Monad(Maybe) = { flatMap = flatMapMaybe }
+impl <E: Type> Monad((A: Type) => Result(A, E)) = { flatMap = flatMapResult }
 ```
 
 `List`、`Maybe`、`Result`、`Vect(n)` 都有 `Applicative` 实例。`Vect` 在标准库里没有 `Monad`，但用户可以用对角线自己实现一个。具体函数：
 
 ```ctm
-mapVect: total <A: Type, B: Type, n: erase Nat>((A) -> B, Vect(n, A)) -> Vect(n, B)
-mapResult: <A: Type, B: Type, E: Type>((A) -> B, Result(A, E)) -> Result(B, E)
+mapVect: total <A: Type, B: Type, n: erase Nat>(Vect(n, A), (A) -> B) -> Vect(n, B)
+mapResult: <A: Type, B: Type, E: Type>(Result(A, E), (A) -> B) -> Result(B, E)
 
-flatMapList: <A: Type, B: Type>((A) -> List(B), List(A)) -> List(B)
-flatMapMaybe: <A: Type, B: Type>((A) -> Maybe(B), Maybe(A)) -> Maybe(B)
-flatMapResult: <A: Type, B: Type, E: Type>((A) -> Result(B, E), Result(A, E)) -> Result(B, E)
+flatMapList: <A: Type, B: Type>(List(A), (A) -> List(B)) -> List(B)
+flatMapMaybe: <A: Type, B: Type>(Maybe(A), (A) -> Maybe(B)) -> Maybe(B)
+flatMapResult: <A: Type, B: Type, E: Type>(Result(A, E), (A) -> Result(B, E)) -> Result(B, E)
 ```
 
 ## Zip
 
 ```ctm
 Zip = interface (F: Type -> Type) => {
-  zipWith: <A: Type, B: Type, C: Type>((A, B) -> C, F(A), F(B)) -> F(C)
+  zipWith: <A: Type, B: Type, C: Type>(F(A), F(B), (A, B) -> C) -> F(C)
 }
 
 zip: <F: Type -> Type | Zip(F), A: Type, B: Type>(F(A), F(B)) -> F(Pair(A, B))
 zip = <F: Type, A: Type, B: Type>(fa, fb) =>
-  zipWith((a, b) => { first = a, second = b }, fa, fb)
+  zipWith(fa, fb, (a, b) => { first = a, second = b })
 ```
 
 实例：
 
 ```ctm
-Zip(List) = impl { zipWith = zipWithList }
-Zip((A: Type) => Vect(n, A)) = impl <n: Nat> { zipWith = zipWithVect }
+impl Zip(List) = { zipWith = zipWithList }
+impl <n: Nat> Zip((A: Type) => Vect(n, A)) = { zipWith = zipWithVect }
 ```
 
 具体函数：
 
 ```ctm
 zipWithList: <A: Type, B: Type, C: Type>(
-  (A, B) -> C, List(A), List(B)
+  List(A), List(B), (A, B) -> C
 ) -> List(C)
 
 zipWithVect: total <A: Type, B: Type, C: Type, n: erase Nat>(
-  (A, B) -> C, Vect(n, A), Vect(n, B)
+  Vect(n, A), Vect(n, B), (A, B) -> C
 ) -> Vect(n, C)
 ```
 
@@ -481,25 +510,30 @@ integerToFin: (i: Int, n: Nat) -> Maybe(Fin(n))
 
 ## 数组
 
+模块 `std:array`（底层顶层神谕函数在 prelude 中为 `arrayFromVect`、`arrayToVect`、`arrayAt`、`arrayModify`、`arraySlice`，另提供 `lengthArray`）：
+
 ```ctm
 Array: (Nat, Type) -> Type
 
-Array.fromVect: <A: Type, n: erase Nat>(Vect(n, A)) -> Array(n, A)
-Array.toVect: <A: Type, n: erase Nat>(Array(n, A)) -> Vect(n, A)
-Array.at: <A: Type, n: erase Nat>(Fin(n), Array(n, A)) -> A
-Array.modify: <A: Type, n: erase Nat>(Fin(n), A, Array(n, A)) -> Array(n, A)
-Array.getAt: <A: Type>(n: Nat, i: Int, arr: Array(n, A)) -> Maybe(A)
+// std:array（建议限定导入：Arr = import("std:array")）
+fromVect: <A: Type, n: erase Nat>(Vect(n, A)) -> Array(n, A)
+toVect: <A: Type, n: erase Nat>(Array(n, A)) -> Vect(n, A)
+at: <A: Type, n: erase Nat>(Array(n, A), Fin(n)) -> A
+getAt: <A: Type, n: Nat>(arr: Array(n, A), i: Int) -> Maybe(A)
+modify: <A: Type, n: erase Nat>(Array(n, A), Fin(n), A) -> Array(n, A)
 
-Array.slice: <A: Type, n: Nat>(
-  start: Fin(n), len: Nat, arr: Array(n, A)
+slice: <A: Type, n: Nat>(
+  arr: Array(n, A), start: Fin(n), len: Nat
 ) -> Maybe(Array(len, A))
 
-Array.concat: <A: Type, n: Nat, m: Nat>(
+concat: <A: Type, n: Nat, m: Nat>(
   Array(n, A), Array(m, A)
 ) -> Array(plus(n, m), A)
+
+length: <A: Type, n: erase Nat>(Array(n, A)) -> Nat
 ```
 
-Array 专属 API 都在 `Array` 命名空间。`length` 见 `Sized`。
+因为 `std:array` 的 `getAt` 与 `concat` 和 prelude 的 `List` 同名函数重名，标准用法是限定导入 `Arr = import("std:array")`。`length` 也可走 `Sized` 接口。
 
 ```ctm
 SizedArray = (A: Type) => { n: Nat, arr: Array(n, A) }
@@ -509,23 +543,23 @@ getSizedArray: <A: Type>(sa: SizedArray(A), i: Fin(sa.n)) -> A
 
 ## 集合与容器
 
-这些容器在可选的标准库模块里，按需引入：
+这些容器在可选的标准库模块里，通过 `std:<name>` 按需引入：
 
 ```ctm
-M = import("std/map")
+M = import("std:map")
 ```
 
 `import` 返回模块导出的组合。`M.Map` 是类型，`M.insert` 是函数。也可以只接需要的名字：
 
 ```ctm
-@{ Map, insert } = import("std/map")
+@{ Map, insert } = import("std:map")
 ```
 
-容器自己的实现也在模块里。要用 `Sized(Set(A))`、`Listable(Set(A), A)` 这类实例，写 `importImpl "std/set"`。实现挂在独特类型上，所以先引入模块，再 `importImpl`。
+容器自己的实现也在模块里。要用 `Sized(Set(A))`、`Listable(Set(A), A)` 这类实例，写 `import impl "std:set"`。实现挂在独特类型上，所以先引入模块，再 `import impl`。
 
 ### Set
 
-模块 `std/set`
+模块 `std:set`
 
 ```ctm
 Set: (A: Type) -> Type
@@ -534,25 +568,25 @@ emptyBy: <A: Type>((A, A) -> Bool) -> Set(A)
 emptyOn: <A: Type, B: Type | Ord(B)>(A -> B) -> Set(A)
 empty: <A: Type | Ord(A)>() -> Set(A)
 isEmpty: <A: Type>(Set(A)) -> Bool
-insert: <A: Type>(A, Set(A)) -> Set(A)
-delete: <A: Type>(A, Set(A)) -> Set(A)
-member: <A: Type>(A, Set(A)) -> Bool
+insert: <A: Type>(Set(A), A) -> Set(A)
+delete: <A: Type>(Set(A), A) -> Set(A)
+member: <A: Type>(Set(A), A) -> Bool
 union: <A: Type>(Set(A), Set(A)) -> Set(A)
 intersection: <A: Type>(Set(A), Set(A)) -> Set(A)
 difference: <A: Type>(Set(A), Set(A)) -> Set(A)
-filterSet: <A: Type>(A -> Bool, Set(A)) -> Set(A)
-mapSet: <A: Type, B: Type | Ord(B)>(A -> B, Set(A)) -> Set(B)
+filter: <A: Type>(Set(A), A -> Bool) -> Set(A)
+map: <A: Type, B: Type | Ord(B)>(Set(A), A -> B) -> Set(B)
 toList: <A: Type>(Set(A)) -> List(A)
 fromListBy: <A: Type>((A, A) -> Bool, List(A)) -> Set(A)
 fromListOn: <A: Type, B: Type | Ord(B)>(A -> B, List(A)) -> Set(A)
 fromList: <A: Type | Ord(A)>(List(A)) -> Set(A)
 ```
 
-`Set(A)` 会保存创建时的比较函数。`emptyBy` / `fromListBy` 使用自定义比较函数，`emptyOn` / `fromListOn` 使用 key 函数的 `Ord(B)`，`empty` / `fromList` 使用 `Ord(A)`。之后 `insert` / `delete` / `member` / `toList` 自动沿用保存的顺序；`union` / `intersection` / `difference` 保留左边 Set 的顺序。`Sized(Set(A))` 提供 `length`，`isEmpty` 判断空集，`filterSet` 过滤元素，`mapSet` 映射元素（结果按 `Ord(B)` 重新排序）。
+`Set(A)` 会保存创建时的比较函数。`emptyBy` / `fromListBy` 使用自定义比较函数，`emptyOn` / `fromListOn` 使用 key 函数的 `Ord(B)`，`empty` / `fromList` 使用 `Ord(A)`。之后 `insert` / `delete` / `member` / `toList` 自动沿用保存的顺序；`union` / `intersection` / `difference` 保留左边 Set 的顺序。`Sized(Set(A))` 提供 `length`，`isEmpty` 判断空集，`filter` 过滤元素，`map` 映射元素（结果按 `Ord(B)` 重新排序）。
 
 ### Map
 
-模块 `std/map`
+模块 `std:map`
 
 ```ctm
 Map: (K: Type, V: Type) -> Type
@@ -562,22 +596,22 @@ emptyBy: <K: Type, V: Type>((K, K) -> Bool) -> Map(K, V)
 emptyOn: <K: Type, V: Type, B: Type | Ord(B)>(K -> B) -> Map(K, V)
 empty: <K: Type, V: Type | Ord(K)>() -> Map(K, V)
 isEmpty: <K: Type, V: Type>(Map(K, V)) -> Bool
-insert: <K: Type, V: Type>(K, V, Map(K, V)) -> Map(K, V)
-lookup: <K: Type, V: Type>(K, Map(K, V)) -> Maybe(V)
-delete: <K: Type, V: Type>(K, Map(K, V)) -> Map(K, V)
-member: <K: Type, V: Type>(K, Map(K, V)) -> Bool
+insert: <K: Type, V: Type>(Map(K, V), K, V) -> Map(K, V)
+lookup: <K: Type, V: Type>(Map(K, V), K) -> Maybe(V)
+delete: <K: Type, V: Type>(Map(K, V), K) -> Map(K, V)
+member: <K: Type, V: Type>(Map(K, V), K) -> Bool
 keys: <K: Type, V: Type>(Map(K, V)) -> List(K)
 values: <K: Type, V: Type>(Map(K, V)) -> List(V)
 toList: <K: Type, V: Type>(Map(K, V)) -> List(Pair(K, V))
 fromListBy: <K: Type, V: Type>((K, K) -> Bool, List(Pair(K, V))) -> Map(K, V)
 fromListOn: <K: Type, V: Type, B: Type | Ord(B)>(K -> B, List(Pair(K, V))) -> Map(K, V)
 fromList: <K: Type, V: Type | Ord(K)>(List(Pair(K, V))) -> Map(K, V)
-mapValues: <K: Type, V: Type, W: Type>(V -> W, Map(K, V)) -> Map(K, W)
-filterEntries: <K: Type, V: Type>(Pair(K, V) -> Bool, Map(K, V)) -> Map(K, V)
+mapValues: <K: Type, V: Type, W: Type>(Map(K, V), V -> W) -> Map(K, W)
+filterEntries: <K: Type, V: Type>(Map(K, V), Pair(K, V) -> Bool) -> Map(K, V)
 foldEntries: <K: Type, V: Type, Acc: Type>(
-  (Acc, Pair(K, V)) -> Acc,
+  Map(K, V),
   Acc,
-  Map(K, V)
+  (Acc, Pair(K, V)) -> Acc
 ) -> Acc
 ```
 
@@ -585,7 +619,7 @@ foldEntries: <K: Type, V: Type, Acc: Type>(
 
 ### Sequence
 
-模块 `std/sequence`
+模块 `std:sequence`
 
 ```ctm
 Sequence: (A: Type) -> Type
@@ -593,10 +627,10 @@ Seq = Sequence
 
 empty: <A: Type>() -> Sequence(A)
 isEmpty: <A: Type>(Sequence(A)) -> Bool
-cons: <A: Type>(A, Sequence(A)) -> Sequence(A)
+cons: <A: Type>(Sequence(A), A) -> Sequence(A)
 snoc: <A: Type>(Sequence(A), A) -> Sequence(A)
-index: <A: Type>(Nat, Sequence(A)) -> Maybe(A)
-splitAt: <A: Type>(Nat, Sequence(A))
+index: <A: Type>(Sequence(A), Nat) -> Maybe(A)
+splitAt: <A: Type>(Sequence(A), Nat)
   -> { left: Sequence(A), right: Sequence(A) }
 toList: <A: Type>(Sequence(A)) -> List(A)
 fromList: <A: Type>(List(A)) -> Sequence(A)
@@ -606,14 +640,14 @@ fromList: <A: Type>(List(A)) -> Sequence(A)
 
 ### Queue
 
-模块 `std/queue`
+模块 `std:queue`
 
 ```ctm
 Queue: (A: Type) -> Type
 
 empty: <A: Type>() -> Queue(A)
 isEmpty: <A: Type>(Queue(A)) -> Bool
-push: <A: Type>(A, Queue(A)) -> Queue(A)
+push: <A: Type>(Queue(A), A) -> Queue(A)
 toList: <A: Type>(Queue(A)) -> List(A)
 fromList: <A: Type>(List(A)) -> Queue(A)
 ```
@@ -622,15 +656,15 @@ fromList: <A: Type>(List(A)) -> Queue(A)
 
 ### Deque
 
-模块 `std/deque`
+模块 `std:deque`
 
 ```ctm
 Deque: (A: Type) -> Type
 
 empty: <A: Type>() -> Deque(A)
 isEmpty: <A: Type>(Deque(A)) -> Bool
-pushFront: <A: Type>(A, Deque(A)) -> Deque(A)
-pushBack: <A: Type>(A, Deque(A)) -> Deque(A)
+pushFront: <A: Type>(Deque(A), A) -> Deque(A)
+pushBack: <A: Type>(Deque(A), A) -> Deque(A)
 popFront: <A: Type>(Deque(A)) -> Maybe({ value: A, next: Deque(A) })
 popBack: <A: Type>(Deque(A)) -> Maybe({ value: A, next: Deque(A) })
 toList: <A: Type>(Deque(A)) -> List(A)
@@ -641,14 +675,14 @@ fromList: <A: Type>(List(A)) -> Deque(A)
 
 ### Stack
 
-模块 `std/stack`
+模块 `std:stack`
 
 ```ctm
 Stack: (A: Type) -> Type
 
 empty: <A: Type>() -> Stack(A)
 isEmpty: <A: Type>(Stack(A)) -> Bool
-push: <A: Type>(A, Stack(A)) -> Stack(A)
+push: <A: Type>(Stack(A), A) -> Stack(A)
 pop: <A: Type>(Stack(A)) -> Maybe({ value: A, next: Stack(A) })
 toList: <A: Type>(Stack(A)) -> List(A)
 fromList: <A: Type>(List(A)) -> Stack(A)
@@ -658,7 +692,7 @@ fromList: <A: Type>(List(A)) -> Stack(A)
 
 ### Heap
 
-模块 `std/heap`
+模块 `std:heap`
 
 ```ctm
 Heap: (A: Type) -> Type
@@ -669,7 +703,7 @@ emptyOn: <A: Type, B: Type | Ord(B)>((A) -> B) -> Heap(A)
 empty: <A: Type | Ord(A)>() -> Heap(A)
 isEmpty: <A: Type>(Heap(A)) -> Bool
 
-insert: <A: Type>(A, Heap(A)) -> Heap(A)
+insert: <A: Type>(Heap(A), A) -> Heap(A)
 merge: <A: Type>(Heap(A), Heap(A)) -> Heap(A)
 head: <A: Type>(Heap(A)) -> Maybe(A)
 tail: <A: Type>(Heap(A)) -> Maybe(Heap(A))
@@ -686,7 +720,7 @@ fromList: <A: Type | Ord(A)>(List(A)) -> Heap(A)
 
 ### HashSet
 
-模块 `std/hash-set`
+模块 `std:hash-set`
 
 ```ctm
 HashSet: (A: Type) -> Type
@@ -694,13 +728,13 @@ HashSet: (A: Type) -> Type
 emptyBy: <A: Type>((A, A) -> Bool, A -> Int) -> HashSet(A)
 empty: <A: Type | Hash(A)>() -> HashSet(A)
 isEmpty: <A: Type>(HashSet(A)) -> Bool
-insert: <A: Type>(A, HashSet(A)) -> HashSet(A)
-delete: <A: Type>(A, HashSet(A)) -> HashSet(A)
-member: <A: Type>(A, HashSet(A)) -> Bool
+insert: <A: Type>(HashSet(A), A) -> HashSet(A)
+delete: <A: Type>(HashSet(A), A) -> HashSet(A)
+member: <A: Type>(HashSet(A), A) -> Bool
 union: <A: Type>(HashSet(A), HashSet(A)) -> HashSet(A)
 intersection: <A: Type>(HashSet(A), HashSet(A)) -> HashSet(A)
 difference: <A: Type>(HashSet(A), HashSet(A)) -> HashSet(A)
-filterSet: <A: Type>(A -> Bool, HashSet(A)) -> HashSet(A)
+filter: <A: Type>(HashSet(A), A -> Bool) -> HashSet(A)
 toList: <A: Type>(HashSet(A)) -> List(A)
 fromListBy: <A: Type>((A, A) -> Bool, A -> Int, List(A)) -> HashSet(A)
 fromList: <A: Type | Hash(A)>(List(A)) -> HashSet(A)
@@ -710,7 +744,7 @@ fromList: <A: Type | Hash(A)>(List(A)) -> HashSet(A)
 
 ### HashMap
 
-模块 `std/hash-map`
+模块 `std:hash-map`
 
 ```ctm
 HashMap: (K: Type, V: Type) -> Type
@@ -718,14 +752,14 @@ HashMap: (K: Type, V: Type) -> Type
 emptyBy: <K: Type, V: Type>((K, K) -> Bool, K -> Int) -> HashMap(K, V)
 empty: <K: Type, V: Type | Hash(K)>() -> HashMap(K, V)
 isEmpty: <K: Type, V: Type>(HashMap(K, V)) -> Bool
-insert: <K: Type, V: Type>(K, V, HashMap(K, V)) -> HashMap(K, V)
-lookup: <K: Type, V: Type>(K, HashMap(K, V)) -> Maybe(V)
-delete: <K: Type, V: Type>(K, HashMap(K, V)) -> HashMap(K, V)
-member: <K: Type, V: Type>(K, HashMap(K, V)) -> Bool
+insert: <K: Type, V: Type>(HashMap(K, V), K, V) -> HashMap(K, V)
+lookup: <K: Type, V: Type>(HashMap(K, V), K) -> Maybe(V)
+delete: <K: Type, V: Type>(HashMap(K, V), K) -> HashMap(K, V)
+member: <K: Type, V: Type>(HashMap(K, V), K) -> Bool
 keys: <K: Type, V: Type>(HashMap(K, V)) -> List(K)
 values: <K: Type, V: Type>(HashMap(K, V)) -> List(V)
 toList: <K: Type, V: Type>(HashMap(K, V)) -> List(Pair(K, V))
-filterEntries: <K: Type, V: Type>(Pair(K, V) -> Bool, HashMap(K, V)) -> HashMap(K, V)
+filterEntries: <K: Type, V: Type>(HashMap(K, V), Pair(K, V) -> Bool) -> HashMap(K, V)
 fromListBy: <K: Type, V: Type>((K, K) -> Bool, K -> Int, List(Pair(K, V))) -> HashMap(K, V)
 fromList: <K: Type, V: Type | Hash(K)>(List(Pair(K, V))) -> HashMap(K, V)
 ```
@@ -734,73 +768,92 @@ fromList: <K: Type, V: Type | Hash(K)>(List(Pair(K, V))) -> HashMap(K, V)
 
 ### Zipper
 
-模块 `std/zipper`
+原 `std/zipper` 已拆分为两个独立模块：
+
+#### `std:list-zipper`
 
 ```ctm
 ListZipper: (A: Type) -> Type
 
-fromList: <A: Type>(Nat, List(A)) -> Maybe(ListZipper(A))
+fromList: <A: Type>(List(A), Nat) -> Maybe(ListZipper(A))
 focus: <A: Type>(ListZipper(A)) -> A
 left: <A: Type>(ListZipper(A)) -> Maybe(ListZipper(A))
 right: <A: Type>(ListZipper(A)) -> Maybe(ListZipper(A))
-update: <A: Type>(A, ListZipper(A)) -> ListZipper(A)
+update: <A: Type>(ListZipper(A), A) -> ListZipper(A)
 toList: <A: Type>(ListZipper(A)) -> List(A)
 ```
 
+另导出实例 `impl <A: Type> Listable(ListZipper(A), A)`（通过 `import impl "std:list-zipper"` 引入）。
+
+#### `std:tree-zipper`
+
 ```ctm
 Tree: (A: Type) -> Type
-Tree = (A: Type) => newtype choice { Leaf, Node(Tree(A), A, Tree(A)) }
-
+Tree <- (A: Type) => newtype choice { Leaf, Node(Tree(A), A, Tree(A)) }
 TreeZipper: (A: Type) -> Type
+
+leaf: <A: Type>() -> Tree(A)
+node: <A: Type>(Tree(A), A, Tree(A)) -> Tree(A)
+fromTree: <A: Type>(Tree(A)) -> TreeZipper(A)
+focus: <A: Type>(TreeZipper(A)) -> Tree(A)
+update: <A: Type>(TreeZipper(A), Tree(A)) -> TreeZipper(A)
+down: <A: Type>(TreeZipper(A)) -> Maybe(TreeZipper(A))
+up: <A: Type>(TreeZipper(A)) -> Maybe(TreeZipper(A))
+left: <A: Type>(TreeZipper(A)) -> Maybe(TreeZipper(A))
+right: <A: Type>(TreeZipper(A)) -> Maybe(TreeZipper(A))
+toTree: <A: Type>(TreeZipper(A)) -> Tree(A)
 ```
 
-`TreeZipper` 提供 `down` / `up` / `left` / `right` / `update` / `focus` / `toTree`。
-
-`FingerTree` 是 `Sequence` 的内部实现，位于 `std/finger-tree` 模块，目前提供基础的按大小缓存序列操作：`empty` / `cons` / `snoc` / `append` / `head` / `tail` / `toList` / `fromList` / `length` / `index` / `splitAt`。该模块不作为稳定的公开 API，需要自定义 measure 的版本时再另行扩展。
+`FingerTree` 是 `Sequence` 的内部实现，位于 `std:finger-tree` 模块，目前提供基础的按大小缓存序列操作：`empty` / `cons` / `snoc` / `append` / `head` / `tail` / `toList` / `fromList` / `length` / `index` / `splitAt`。该模块不作为稳定的公开 API，需要自定义 measure 的版本时再另行扩展。
 
 ## 字符与字符串
 
-```ctm
-Char: Type
-String: Type
+核心类型 `Char`、`String` 与底层顶层神谕函数（如 `stringLength`、`stringCharAt`、`charIsDigit` 等）留在 prelude；用户分组 API 分别位于 `std:string` 与 `std:char`（不重复导出类型名）。
 
-String.length: String -> Nat
-String.charAt: (Nat, String) -> Maybe(Char)
-String.toChars: (String) -> List(Char)
-String.fromChars: (List(Char)) -> String
-String.substring: (Nat, Nat, String) -> String
-String.lines: (String) -> List(String)
-String.words: (String) -> List(String)
-String.split: (String, String) -> List(String)
-String.join: (String, List(String)) -> String
-String.trim: (String) -> String
-String.startsWith: (String, String) -> Bool
-String.endsWith: (String, String) -> Bool
-String.toUpper: (String) -> String
-String.toLower: (String) -> String
-String.contains: (String, String) -> Bool
-String.indexOf: (String, String) -> Maybe(Nat)
-String.lastIndexOf: (String, String) -> Maybe(Nat)
-String.replace: (String, String, String) -> String
-String.repeat: (String, Nat) -> String
-String.padStart: (String, Nat, String) -> String
-String.padEnd: (String, Nat, String) -> String
-String.concat: List(String) -> String
-```
+### `std:string`
 
-`String.length` 直接给出字符串的码点数（如 `"😀"` 的 `length` 为 1），`Sized(String)` 实例同样提供 `length`。`String.charAt(i, s)` 按 **0 起始码点下标** 取字符，越界返回 `None`；`String.substring(start, len, s)` 第二个参数是**长度**而非结束下标，结束位置截断到字符串末尾，`start` 超出末尾时返回 `""`。`String.words` 和 `String.trim` 识别的空白只有四个 ASCII 字符：空格（32）、制表符（9）、换行 LF（10）、回车 CR（13），不含其他 Unicode 空白。`String.lines` 只按 `\n` 切分，不剥离 `\r`（如 `"a\r\nb"` 第一段为 `"a\r"`），并保留末尾空串（`"a\n"` 得到 `["a", ""]`）；`Reader.readLine` 的行尾 `\r` 处理与 `String.lines` 不同。`String.split` 的分隔串为空串时按单码点拆分。`toUpper`/`toLower` 使用宿主的 Unicode 大小写映射。String 的函数都在 `String` 命名空间下。常用操作不必每次都写 `String.`。`@ = String` 把名字全部拿进来，`@{ trim, toLower } = String` 只拿两个。不需要额外的模块。
+建议限定导入 `Str = import("std:string")` 或选择性解构 `@{ trim, toLower } = import("std:string")`（`contains`、`indexOf`、`concat` 与 prelude 的 `List` 同名函数在裸导入时会报 `:import-conflict`）：
 
 ```ctm
-Char.isDigit: (Char) -> Bool
-Char.isAlpha: (Char) -> Bool
-Char.isSpace: (Char) -> Bool
-Char.toUpper: (Char) -> Char
-Char.toLower: (Char) -> Char
-Char.toInt: (Char) -> Int
-Char.fromInt: (Int) -> Maybe(Char)
+length: String -> Nat
+charAt: (String, Nat) -> Maybe(Char)
+toChars: String -> List(Char)
+fromChars: List(Char) -> String
+substring: (String, Nat, Nat) -> String
+lines: String -> List(String)
+words: String -> List(String)
+split: (String, String) -> List(String)
+join: (List(String), String) -> String
+trim: String -> String
+startsWith: (String, String) -> Bool
+endsWith: (String, String) -> Bool
+toUpper: String -> String
+toLower: String -> String
+contains: (String, String) -> Bool
+indexOf: (String, String) -> Maybe(Nat)
+lastIndexOf: (String, String) -> Maybe(Nat)
+replace: (String, String, String) -> String
+repeat: (String, Nat) -> String
+padStart: (String, Nat, String) -> String
+padEnd: (String, Nat, String) -> String
+concat: List(String) -> String
 ```
 
-Char 的函数也在 `Char` 命名空间下。`@ = Char` 的用法和 `String` 一样。字符字面量写作 `'a'`，转义写法如 `'\n'`、`'\''`、`'\\'`。
+`Str.length` 直接给出字符串的码点数（如 `"😀"` 的 `length` 为 1），`Sized(String)` 实例同样提供 `length`。`Str.charAt(s, i)` 按 **0 起始码点下标** 取字符，越界返回 `None`；`Str.substring(s, start, len)` 第三个参数是**长度**而非结束下标，结束位置截断到字符串末尾，`start` 超出末尾时返回 `""`。`Str.words` 和 `Str.trim` 识别的空白只有四个 ASCII 字符：空格（32）、制表符（9）、换行 LF（10）、回车 CR（13），不含其他 Unicode 空白。`Str.lines` 只按 `\n` 切分，不剥离 `\r`（如 `"a\r\nb"` 第一段为 `"a\r"`），并保留末尾空串（`"a\n"` 得到 `["a", ""]`）；`os.reader.readLine` 的行尾 `\r` 处理与 `Str.lines` 不同。`Str.split` 的分隔串为空串时按单码点拆分。`toUpper`/`toLower` 使用宿主的 Unicode 大小写映射。
+
+### `std:char`
+
+```ctm
+isDigit: Char -> Bool
+isAlpha: Char -> Bool
+isSpace: Char -> Bool
+toUpper: Char -> Char
+toLower: Char -> Char
+toInt: Char -> Int
+fromInt: Int -> Maybe(Char)
+```
+
+字符字面量写作 `'a'`，转义写法如 `'\n'`、`'\''`、`'\\'`。`fromInt`（底层 `charFromInt`）拒绝负数和 surrogate 码点。
 
 ## Nat
 
@@ -816,40 +869,44 @@ halfLessEven: (k: Nat, h: Nat,
 halfLessOdd: (k: Nat, h: Nat,
   erase Equal(S(plus(h, h)), S(S(k)))
 ) -> erase Less(h, S(S(k)))
-Nat.toInt: Nat -> Int
+natToInt: Nat -> Int
 ```
 
-## Int
+`natToInt` 直接在 prelude 中提供，不单独建 `std:nat` 模块。
+
+## 泛型 `min` / `max` 与 `std:int` / `std:float`
+
+prelude 提供泛型 `min` 与 `max`（内核内部宇宙层级算子已更名为 `"std:levelMax"`）：
 
 ```ctm
-Int.parse: String -> Maybe(Int)
-Positive: Int -> Type
-decPositive: (n: Int) -> Dec(Positive(n))
-intMeasure: total (Int -> Nat)
-intMeasureStep: (n: Int, erase Positive(n))
-  -> erase Less(intMeasure(n - 1), intMeasure(n))
-Int.abs: Int -> Int
-Int.min: (Int, Int) -> Int
-Int.max: (Int, Int) -> Int
-Int.pow: (Int, Nat) -> Int
-Int.toNat: Int -> Nat
+min: <A: Type | Ord(A)>(A, A) -> A
+max: <A: Type | Ord(A)>(A, A) -> A
 ```
 
-`intMeasure` 把非正数映射为 `Z`，把正数映射为对应的自然数。`Int.toNat` 使用同一语义。
+prelude 另提供 `Positive`、`decPositive`、`intMeasure`、`intMeasureStep` 以及底层神谕 `intParse`、`floatParse`、`floatFloor`、`floatCeil`、`floatRound`。`intMeasure` 把非正数映射为 `Z`，把正数映射为对应的自然数。
+
+模块 `std:int`：
 
 ```ctm
-Float.parse: String -> Maybe(Float)
-Float.floor: Float -> Int
-Float.ceil: Float -> Int
-Float.round: Float -> Int
-Float.abs: Float -> Float
-Float.min: (Float, Float) -> Float
-Float.max: (Float, Float) -> Float
+parse: String -> Maybe(Int)
+abs: Int -> Int
+pow: (Int, Nat) -> Int
+toNat: Int -> Nat
 ```
 
-`Float.parse` 接受严格十进制浮点语法：可选 `+` 或 `-` 符号、十进制数字序列（至少 1 位数字，因此 `.5` 和 `1.` 合法，单独的 `.` 不合法）、可选 `.` 与小数数字、可选 `e`/`E` 加可选正负号的整数指数；不接受首尾空白、`NaN`/`Infinity` 字样、`#x10` 等 Lisp reader 语法、`1d3` 或多余尾部字符，失败返回 `None`。数值转换先把整数和小数位精确累加为任意精度整数，构造精确有理数后一次性按 IEEE round-to-nearest-even 舍入为 binary64（例如 `"0.1"` 精确等于字面量 `0.1`，长十进制位不会在乘指数前提前丢精度）。结果超出 binary64 最大有限值（如 `1e309`）时返回 `None`；过小正数下溢按最近舍入到 subnormal（如 `"5e-324"` 返回最小的正 subnormal）或带符号零。
+模块 `std:float`：
 
-`Float.floor` 向 `-∞` 取整、`Float.ceil` 向 `+∞` 取整、`Float.round` 使用 round-half-to-even（如 `0.5` 舍入为 `0`、`2.5` 舍入为 `2`），三者都返回任意精度 `Int`；输入为 `NaN` 或 `±Infinity` 时报 `:invalid-argument` 运行时错误（不会抛出宿主 Lisp 异常）。浮点的规范 `Show` 文本：有限值用可往返（round-trip）的定点十进制（不带指数记法，整数浮点带 `.0`），特殊值固定输出 `NaN`、`Infinity`、`-Infinity`，负零输出 `-0.0`。`formatFloatFixed`（`std/format` 的 `formatFixed`）先取该二进制浮点的精确有理数值，乘 `10^digits` 后按 round-half-even 舍入（所以 `2.675` 保留 2 位是 `"2.67"`），负零保留负号（如 `digits=2` 时输出 `"-0.00"`）。`Char.fromInt` 拒绝负数和 surrogate 码点。
+```ctm
+parse: String -> Maybe(Float)
+floor: Float -> Int
+ceil: Float -> Int
+round: Float -> Int
+abs: Float -> Float
+```
+
+`std:float` 的 `parse`（底层 `floatParse`）接受严格十进制浮点语法：可选 `+` 或 `-` 符号、十进制数字序列（至少 1 位数字，因此 `.5` 和 `1.` 合法，单独的 `.` 不合法）、可选 `.` 与小数数字、可选 `e`/`E` 加可选正负号的整数指数；不接受首尾空白、`NaN`/`Infinity` 字样、`#x10` 等 Lisp reader 语法、`1d3` 或多余尾部字符，失败返回 `None`。数值转换先把整数和小数位精确累加为任意精度整数，构造精确有理数后一次性按 IEEE round-to-nearest-even 舍入为 binary64（例如 `"0.1"` 精确等于字面量 `0.1`，长十进制位不会在乘指数前提前丢精度）。结果超出 binary64 最大有限值（如 `1e309`）时返回 `None`；过小正数下溢按最近舍入到 subnormal（如 `"5e-324"` 返回最小的正 subnormal）或带符号零。
+
+`std:float` 的 `floor` 向 `-∞` 取整、`ceil` 向 `+∞` 取整、`round` 使用 round-half-to-even（如 `0.5` 舍入为 `0`、`2.5` 舍入为 `2`），三者都返回任意精度 `Int`；输入为 `NaN` 或 `±Infinity` 时报 `:invalid-argument` 运行时错误（不会抛出宿主 Lisp 异常）。浮点的规范 `Show` 文本：有限值用可往返（round-trip）的定点十进制（不带指数记法，整数浮点带 `.0`），特殊值固定输出 `NaN`、`Infinity`、`-Infinity`，负零输出 `-0.0`。`formatFloatFixed`（`std:format` 的 `formatFixed`）先取该二进制浮点的精确有理数值，乘 `10^digits` 后按 round-half-even 舍入（所以 `2.675` 保留 2 位是 `"2.67"`），负零保留负号（如 `digits=2` 时输出 `"-0.00"`）。
 
 ## 固定宽度数值类型
 
@@ -896,18 +953,114 @@ floatToFloat32: (Float) -> Float32
 
 固定宽度到 `Int` 是精确扩展；`Int` 到固定宽度按目标位宽取模（补 0 / 符号扩展 / 截断），全部为 total，不做范围失败返回。字面量 `x: Int8 = 300` 报编译期范围错误；显式转换 `int8ToInt(cast(300))` 按截断得到 `44`。
 
-## std/format
+## std:format
 
-`import("std/format")` 后可用：
+`import("std:format")`（或限定导入 `Fmt = import("std:format")`）共导出 16 项，包含既有快捷函数与结构化格式化选项：
 
 ```ctm
 showIntBase: (Int, Nat) -> Maybe(String) // base 2..36，小写数字
-showIntHex: (Int) -> String             // 等价于 base 16
-showIntBinary: (Int) -> String          // 等价于 base 2
-formatFixed: (Float, Nat) -> String     // 固定小数位数，round-half-even
+showIntHex: (Int) -> String              // 等价于 base 16
+showIntBinary: (Int) -> String           // 等价于 base 2
+formatFixed: (Float, Nat) -> String      // 固定小数位数，round-half-even
+
+Align = choice { Left, Right, Center }
+Sign = choice { MinusOnly, Always, Space }
+IntBase = choice { Binary, Octal, Decimal, Hex, HexUpper }
+
+IntOptions = {
+  base: IntBase,
+  width: Nat,
+  align: Align,
+  fill: Char,
+  sign: Sign,
+  prefix: Bool
+}
+
+FloatOptions = {
+  precision: Maybe(Nat),
+  width: Nat,
+  align: Align,
+  fill: Char,
+  sign: Sign
+}
+
+TextOptions = {
+  width: Nat,
+  align: Align,
+  fill: Char
+}
+
+defaultInt: IntOptions       // Decimal, width=0, Right, ' ', MinusOnly, prefix=False
+defaultFloat: FloatOptions   // None, width=0, Right, ' ', MinusOnly
+defaultText: TextOptions     // width=0, Left, ' '
+
+formatInt: (Int, IntOptions) -> String
+formatFloat: (Float, FloatOptions) -> String
+formatText: (String, TextOptions) -> String
 ```
 
-`showIntBase` 在 base 不在 2..36 时返回 `None`；负数输出带 `-` 号。`formatFixed` 补齐指定小数位，采用 round-half-even；`digits = 0` 时不输出小数点，`-0.0` 保留负号，`NaN` 输出 `NaN`，无穷输出 `Infinity`/`-Infinity`。
+推荐配合记录展开更新使用（受益于双向类型推导，构造子无需模块前缀或 `as` 标注）：
+
+```ctm
+Fmt = import("std:format")
+
+Fmt.formatFloat(3.14159, { ...Fmt.defaultFloat, width = 10, precision = Some(2), align = Left })
+// => "3.14      "
+
+Fmt.formatInt(255, { ...Fmt.defaultInt, base = HexUpper, width = 8, fill = '0', prefix = True })
+// => "0X0000FF"
+
+Fmt.formatText("hi", { ...Fmt.defaultText, width = 5, align = Center, fill = '-' })
+// => "-hi--"
+```
+
+契约与边界规则：
+
+- `IntBase` 使用 `Decimal`（而非 `Dec`），避免与 prelude 的可判定性类型 `Dec` 同名。
+- `showIntBase` 在 base 不在 2..36 时返回 `None`；负数输出带 `-` 号。`formatFixed` 补齐指定小数位，采用 round-half-even；`digits = 0` 时不输出小数点，`-0.0` 保留负号，`NaN` 输出 `NaN`，无穷输出 `Infinity`/`-Infinity`。
+- **进制前缀**（`prefix = True`）：`Binary` -> `"0b"`、`Octal` -> `"0o"`、`Decimal` -> `""`、`Hex` -> `"0x"`、`HexUpper` -> `"0X"`；负号始终在前缀之前（如 `"-0xff"`）。
+- **符号显示**（`Sign`）：`MinusOnly` 仅负数（含 `-0.0`、`-Infinity`）输出 `"-"`；`Always` 非负数（含 `0`）输出 `"+"`；`Space` 非负数（含 `0`）输出 `" "`。`NaN` 在任何 `Sign` 下都不添加 `+` 或空格符号。
+- **对齐与宽度**：按 Unicode 码点长度 `stringLength` 计算；内容长度 ≥ `width` 时原样返回不截断。`Left` 右侧补齐、`Right` 左侧补齐、`Center` 两侧均分（奇数余量**左少右多**，如总需补 3 格 -> 左 1 右 2）。
+- **零填充**：仅当有限整数或有限浮点且 `fill == '0'`、`align == Right` 时，将 `'0'` 插入符号与前缀之后、数字之前（如 `"-00042"`、`"0x00ff"`、`"0X0000FF"`、`"+003.14"`、`"-000.00"`）；其他填充字符或对齐方式一律在外侧填充。
+- **浮点特例**：`precision = None` 使用 `showFloat`，`Some(d)` 使用 `formatFloatFixed`（round-half-even）。`-0.0` 保留负号。`NaN`、`Infinity`、`-Infinity` 不触发数字前零填充，且 `fill == '0'` 时退化为空格 `' '` 对齐。
+
+## std:test
+
+单元测试模块 `std:test` 提供测试树构造子与断言组合子，供 `*.test.ctm` 文件和 `castam test` 使用。可以直接裸导入 `import("std:test")`（不与 prelude 命名冲突），也可以绑定为命名空间 `T = import("std:test")`。
+
+```ctm
+TestResult = choice { Pass, Fail(List(String)) }
+
+Test <- choice {
+  PureCase(String, () -> TestResult),
+  IOCase(String, affine IO -> affine { result: TestResult, io: affine IO }),
+  Skipped(String),
+  Suite(String, List(Test)),
+  Group(List(Test))
+}
+
+suite: (String, List(Test)) -> Test
+test: (String, () -> TestResult) -> Test
+testIO: (String, affine IO -> affine { result: TestResult, io: affine IO }) -> Test
+skip: (String, () -> TestResult) -> Test
+testEach: <A: Type>(String, List(A), A -> TestResult) -> Test
+
+expectEq: <A: Type | Eq(A) & Show(A)>(A, A) -> TestResult
+expectTrue: Bool -> TestResult
+expectFalse: Bool -> TestResult
+expectSome: <A: Type>(Maybe(A)) -> TestResult
+expectNone: <A: Type>(Maybe(A)) -> TestResult
+expectOk: <A: Type, E: Type | Show(E)>(Result(A, E)) -> TestResult
+expectErr: <A: Type, E: Type | Show(A)>(Result(A, E)) -> TestResult
+fail: String -> TestResult
+expectAll: List(TestResult) -> TestResult
+```
+
+`suite` 按层次组织测试并在报告路径中以 `" > "` 连接名称；`test` 构造纯测试用例；`testIO` 构造带 `affine IO` 的用例，运行时为每个用例注入隔离的 `IO` 令牌，并在结束后释放该用例泄漏的文件句柄、通道和 actor；`skip` 标记跳过用例而不执行其函数体；`testEach` 为列表元素生成带 1 起始序号的用例（`"<name> [1]"`、`"<name> [2]"`……）。
+
+`expectEq(actual, expected)` 扁平接收实际值与期望值（data-first），可直接写 `expectEq(actual, expected)`，或配合管道与 section 语法写 `` actual |> `expectEq(_, expected)` ``（两种写法均支持 `Maybe` 等构造子从左到右的双向类型推断），失败时输出 `"expected: " + show(expected) + "\nactual:   " + show(actual)`。`expectTrue` / `expectFalse` / `expectSome` / `expectNone` / `expectOk` / `expectErr` 分别检查布尔值、`Maybe` 与 `Result`；`fail` 无条件失败；`expectAll` 顺序聚合一组 `TestResult`，全部为 `Pass`（或空列表）时返回 `Pass`，否则按原顺序收集所有 `Fail` 消息。
+
+测试文件须命名为 `*.test.ctm` 并导出 `tests: List(Test)`（`export { tests }`），由 `castam test [project-root | file.test.ctm] [--filter SUBSTRING]` 发现并执行。
 
 ## 文件与流
 
@@ -932,35 +1085,35 @@ ReadLine = choice {
 }
 ```
 
-`Reader` 和 `Writer` 是核心 prelude 中的仿射流句柄类型。它们通过 `os` 的标准流和文件打开函数获得，并提供各自的方法：
+`Reader` 和 `Writer` 是核心 prelude 中的仿射流句柄类型。它们通过 `os` 的标准流和文件打开函数获得，流操作挂在 `os.reader` 与 `os.writer` 两个嵌套子组合上（底层 prelude 顶层神谕为 `readerReadLine`、`readerReadAll`、`readerReadAllLines`、`readerClose`、`writerWriteString`、`writerWriteLine`、`writerFlush`、`writerClose`）：
 
 ```ctm
-Reader.readLine: affine Reader -> affine IO
+os.reader.readLine: (affine Reader, affine IO)
   -> { result: ReadLine, reader: affine Reader, io: affine IO }
 
-Reader.readAll: affine Reader -> affine IO
+os.reader.readAll: (affine Reader, affine IO)
   -> { result: Result(String, IOError), reader: affine Reader, io: affine IO }
 
-Reader.readAllLines: affine Reader -> affine IO
+os.reader.readAllLines: (affine Reader, affine IO)
   -> { result: Result(List(String), IOError), reader: affine Reader, io: affine IO }
 
-Reader.close: affine Reader -> affine IO
+os.reader.close: (affine Reader, affine IO)
   -> { result: Result(Unit, IOError), io: affine IO }
 
-Writer.writeString: String -> affine Writer -> affine IO
+os.writer.writeString: (affine Writer, String, affine IO)
   -> { result: Result(Unit, IOError), writer: affine Writer, io: affine IO }
 
-Writer.writeLine: String -> affine Writer -> affine IO
+os.writer.writeLine: (affine Writer, String, affine IO)
   -> { result: Result(Unit, IOError), writer: affine Writer, io: affine IO }
 
-Writer.flush: affine Writer -> affine IO
+os.writer.flush: (affine Writer, affine IO)
   -> { result: Result(Unit, IOError), writer: affine Writer, io: affine IO }
 
-Writer.close: affine Writer -> affine IO
+os.writer.close: (affine Writer, affine IO)
   -> { result: Result(Unit, IOError), io: affine IO }
 ```
 
-`Reader.readLine` 读取一行，返回内容不含行结束符，`\r\n` 和 `\n` 都识别为行结束。空行返回 `Line("")`，到达 EOF 返回 `Eof`。`Reader.readAll` 读取当前位置到 EOF 的全部文本，`Reader.readAllLines` 读取剩余全部行并返回 `Ok(List(String))`。`Writer.writeLine` 写入字符串后追加 `\n`，`Writer.writeString` 不追加换行。`close` 消费句柄。普通文件句柄在作用域丢弃时由运行时关闭，标准流视图关闭时不关闭宿主标准流。
+`os.reader.readLine` 读取一行，返回内容不含行结束符，`\r\n` 和 `\n` 都识别为行结束。空行返回 `Line("")`，到达 EOF 返回 `Eof`。`os.reader.readAll` 读取当前位置到 EOF 的全部文本，`os.reader.readAllLines` 读取剩余全部行并返回 `Ok(List(String))`。`os.writer.writeLine` 写入字符串后追加 `\n`，`os.writer.writeString` 不追加换行。`close` 消费句柄。普通文件句柄在作用域丢弃时由运行时关闭，标准流视图关闭时不关闭宿主标准流。
 
 打开流的结果是专门的 `choice`：
 
@@ -984,59 +1137,59 @@ OpenWriterResult = choice {
 start: affine OSWorld(Ready)
   -> { world: affine OSWorld(Running), io: affine IO, args: List(String) }
 
-print: String -> affine IO -> affine IO
+print: (String, affine IO) -> affine IO
 readLine: affine IO -> { result: ReadLine, io: affine IO }
-randomInt: (Int, Int) -> affine IO -> { result: Int, io: affine IO }
+randomInt: (Int, Int, affine IO) -> { result: Int, io: affine IO }
 
-exit: affine IO -> affine OSWorld(Running) -> affine OSWorld(Done)
-exitWithCode: (Int, affine IO) -> affine OSWorld(Running) -> affine OSWorld(Done)
-exitFailure: (Int, affine IO) -> affine OSWorld(Running) -> affine OSWorld(Done)
+exit: (affine OSWorld(Running), affine IO) -> affine OSWorld(Done)
+exitWithCode: (affine OSWorld(Running), Int, affine IO) -> affine OSWorld(Done)
+exitFailure: (affine OSWorld(Running), Int, affine IO) -> affine OSWorld(Done)
 
 stdin: affine IO -> { reader: affine Reader, io: affine IO }
 stdout: affine IO -> { writer: affine Writer, io: affine IO }
 stderr: affine IO -> { writer: affine Writer, io: affine IO }
 
-openRead: String -> affine IO -> { result: OpenReaderResult, io: affine IO }
-openWrite: String -> affine IO -> { result: OpenWriterResult, io: affine IO }
-openAppend: String -> affine IO -> { result: OpenWriterResult, io: affine IO }
+openRead: (String, affine IO) -> { result: OpenReaderResult, io: affine IO }
+openWrite: (String, affine IO) -> { result: OpenWriterResult, io: affine IO }
+openAppend: (String, affine IO) -> { result: OpenWriterResult, io: affine IO }
 
-readFile: String -> affine IO -> { result: Result(String, IOError), io: affine IO }
-writeFile: String -> String -> affine IO -> { result: Result(Unit, IOError), io: affine IO }
-appendFile: String -> String -> affine IO -> { result: Result(Unit, IOError), io: affine IO }
-exists: String -> affine IO -> { result: Result(Bool, IOError), io: affine IO }
-listDir: String -> affine IO -> { result: Result(List(String), IOError), io: affine IO }
-getEnv: String -> affine IO -> { result: Maybe(String), io: affine IO }
+readFile: (String, affine IO) -> { result: Result(String, IOError), io: affine IO }
+writeFile: (String, String, affine IO) -> { result: Result(Unit, IOError), io: affine IO }
+appendFile: (String, String, affine IO) -> { result: Result(Unit, IOError), io: affine IO }
+exists: (String, affine IO) -> { result: Result(Bool, IOError), io: affine IO }
+listDir: (String, affine IO) -> { result: Result(List(String), IOError), io: affine IO }
+getEnv: (String, affine IO) -> { result: Maybe(String), io: affine IO }
 currentTimeMillis: affine IO -> { result: Int, io: affine IO }
-printErr: String -> affine IO -> affine IO
-println: String -> affine IO -> affine IO
-printlnErr: String -> affine IO -> affine IO
+printErr: (String, affine IO) -> affine IO
+println: (String, affine IO) -> affine IO
+printlnErr: (String, affine IO) -> affine IO
 ```
 
-`os.start` 是唯一发放根 `affine IO` 的地方，同时返回 `Running` 的 `OSWorld` 令牌和启动参数列表。`print`、`readLine`、`randomInt` 等都是组合值 `os` 的字段，接收 `affine IO` 令牌（结果放在返回组合的 `result`/`io` 字段里），并不挂在 `IO` 类型上。`os.randomInt(lo, hi)` 返回**闭区间 `[lo, hi]`**（含两端）内的随机 `Int`（`lo > hi` 时报 `:invalid-argument` 运行时错误）；它是非确定性效果操作，**不使用 `Seed` 算法**，也不承诺跨运行可复现。
+`os.start` 是唯一发放根 `affine IO` 的地方，同时返回 `Running` 的 `OSWorld` 令牌和启动参数列表。`print`、`readLine`、`randomInt` 等都是组合值 `os` 的字段，接收 `affine IO` 令牌（结果放在返回组合的 `result`/`io` 字段里），并不挂在 `IO` 类型上。`os.randomInt(lo, hi, io)` 返回**闭区间 `[lo, hi]`**（含两端）内的随机 `Int`（`lo > hi` 时报 `:invalid-argument` 运行时错误）；它是非确定性效果操作，**不使用 `Seed` 算法**，也不承诺跨运行可复现。
 
-纯随机序列用 `Seed`：`Seed.fromInt: Int -> Seed` 取 `Int` 的低 64 位（模 `2^64`）作为初始状态，`Seed.next: Seed -> { result: Int, seed: Seed }` 按版本化 SplitMix64 算法（版本 `:splitmix64-v1`，64 位无符号回绕）推进一步，`result` 返回 `[0, 2^64 - 1]` 范围内的无符号 64 位整数，`seed` 是推进后的下一个种子。`Seed` 是纯函数，给定相同种子结果完全确定，并且种子变化显式通过返回值传递。`os.exit` 以退出码 0 退出，`exitWithCode(code)` 允许退出码 `0–255`，`exitFailure(code)` 要求退出码 `1–255`（收到 0 或范围外退出码报 `:invalid-argument` 运行时错误）；这三个退出函数同时消费 `affine IO` 与 `OSWorld` 令牌。
+纯随机序列用 `std:seed`（底层 prelude 顶层神谕为 `seedFromInt`、`seedNext`）：`fromInt: Int -> Seed` 取 `Int` 的低 64 位（模 `2^64`）作为初始状态，`next: Seed -> { result: Int, seed: Seed }` 按版本化 SplitMix64 算法（版本 `:splitmix64-v1`，64 位无符号回绕）推进一步，`result` 返回 `[0, 2^64 - 1]` 范围内的无符号 64 位整数，`seed` 是推进后的下一个种子。`Seed` 是纯函数，给定相同种子结果完全确定，并且种子变化显式通过返回值传递。`os.exit(world, io)` 以退出码 0 退出，`exitWithCode(world, code, io)` 允许退出码 `0–255`，`exitFailure(world, code, io)` 要求退出码 `1–255`（收到 0 或范围外退出码报 `:invalid-argument` 运行时错误）；这三个退出函数同时消费 `affine IO` 与 `OSWorld` 令牌。
 
 `os.stdin`、`os.stdout`、`os.stderr` 返回标准流的仿射视图。`openRead` 以只读方式打开文件，`openWrite` 创建或截断文件后写入，`openAppend` 创建文件或追加到末尾。`readFile`、`writeFile`、`appendFile` 按 UTF-8 读写整个文件。`exists` 检查路径是否存在，`listDir` 返回目录项名称列表，不包含 `.` 和 `..`，按 Unicode 标量顺序排序。`getEnv` 在变量不存在时返回 `None`。`currentTimeMillis` 返回 Unix 纪元以来的毫秒数。`printErr` 向标准错误输出，不追加换行。
 
 ## do 与 let!
 
-`do` 块列出要穿线的令牌变量，`let!` 绑定结果组合的 `result` 字段，结果组合中的令牌字段按同名更新。省略的尾部令牌参数由当前令牌自动补齐。`Reader.readLine`、`os.print` 等操作可以在块内省略令牌实参。
+`do` 块列出要托管自动重绑的令牌变量；块内所有调用（`let!` 右侧、`else!` 分支、普通 `let` 与尾表达式）都必须**显式传入全部参数**，不做隐式令牌补参。`let!` 绑定结果组合的 `result` 字段，并把返回结果中的同名令牌字段自动重绑覆盖。
 
 ```ctm
-echoOnce: affine IO -> affine IO
+echoOnce: affine IO -> { result: Unit, io: affine IO }
 echoOnce = (io) =>
   do (io) {
-    let! @Line(text) = os.readLine else! (
-      (@Eof) => os.print("eof")
-      <| (@Failed(_)) => os.print("read failed")
-    ) in
-    os.print(text)
+    let! @Line(text) = os.readLine(io) else! {
+      @Eof => os.print("eof", io),
+      @Failed(_) => os.print("read failed", io)
+    } in
+    os.print(text, io)
   }
 ```
 
-`let!` 支持反驳模式。`else` 是普通兜底值，`else!` 是从失败值到结果类型的处理器。令牌字段在模式匹配前更新，成功分支和失败分支都使用新的令牌。`else!` 的分支覆盖和左侧成功模式合并检查。
+`let!` 支持反驳模式。`else` 是普通兜底值，`else!` 是从失败值到结果类型的处理器（支持 `{ @Pat => body, ... }` 分支块，与 `match (x) { ... }` / `match (a, b) { ... }` 语法一致）。令牌字段在模式匹配前更新，成功分支和失败分支都使用新的令牌。`else!` 的分支覆盖和左侧成功模式合并检查。
 
-结果组合统一使用 `result` 加上具体令牌字段。`io` 字段对应 `affine IO`，`reader` 对应 `affine Reader`，`writer` 对应 `affine Writer`，`world` 对应 `OSWorld` 令牌。块内令牌变量需要与字段同名。直接返回令牌的操作可以写成 `let! _ = os.print("x") in ...`，也可以作为块的最后表达式。
+结果组合统一使用 `result` 加上具体令牌字段。`io` 字段对应 `affine IO`，`reader` 对应 `affine Reader`，`writer` 对应 `affine Writer`，`tx`/`rx` 对应通道端点，`world` 对应 `OSWorld` 令牌。块内令牌变量需要与字段同名。`let!` 右侧必须返回记录（不接受直接返回单个裸令牌的函数；纯 `T1 -> T2` 转换请直接用 `let tok = f(tok) in`）。
 
 ## 并发
 
@@ -1047,10 +1200,10 @@ Sender: (A: Type) -> Type
 Receiver: (A: Type) -> Type
 
 spawn: <S: Type, M: Type>(
-  affine IO,
   linear S,
   linear ((linear S, linear M, affine IO) ->
-          linear { state: linear S, io: affine IO })
+          linear { state: linear S, io: affine IO }),
+  affine IO
 ) -> { io: affine IO, actor: Actor(M), join: linear Join(S) }
 
 actorSend: <M: Type>(Actor(M), linear M, affine IO)
@@ -1064,14 +1217,14 @@ actorJoin: <S: Type>(linear Join(S), affine IO)
 channel: <A: Type | Unrestricted(A)>(Nat, affine IO)
   -> { tx: affine Sender(A), rx: affine Receiver(A), io: affine IO }
 
-channelSend: <A: Type | Unrestricted(A)>(affine IO, affine Sender(A), A)
-  -> { result: choice { Sent(affine Sender(A)), Closed }, io: affine IO }
+channelSend: <A: Type | Unrestricted(A)>(affine Sender(A), A, affine IO)
+  -> { result: choice { Sent, Closed }, tx: affine Sender(A), io: affine IO }
 
-channelRecv: <A: Type | Unrestricted(A)>(affine IO, affine Receiver(A))
-  -> { result: choice { Msg(A, affine Receiver(A)), Closed }, io: affine IO }
+channelRecv: <A: Type | Unrestricted(A)>(affine Receiver(A), affine IO)
+  -> { result: choice { Msg(A), Closed }, rx: affine Receiver(A), io: affine IO }
 ```
 
-这是并发计算和并发 IO 的神谕。`spawn` 分叉父 `affine IO`，给子 actor 独立 `affine IO`。actor 的最终状态和其中的 `World` 或线性资源通过线性 `Join` 归还。`Sender(A)` 和 `Receiver(A)` 是仿射端点，通道收发同时消费并返回 `affine IO`。通道负载要求满足 `Unrestricted(A)`。mailbox 容量由运行时配置决定，不写在 `spawn` 签名里。队列满时 `actorSend` 阻塞。通道容量为 0 时会合，大于 0 时有界缓冲，满时发送阻塞。任一端点关闭后，`channelSend` 和 `channelRecv` 返回 `Closed`。当前语义不承诺调度公平性、跨 actor 全局顺序、无死锁或消息必然送达。
+这是并发计算和并发 IO 的神谕。`spawn` 分叉父 `affine IO`，给子 actor 独立 `affine IO`。actor 的最终状态和其中的 `World` 或线性资源通过线性 `Join` 归还。`Sender(A)` 和 `Receiver(A)` 是仿射端点，通道收发同时消费并返回 `affine IO` 与对应端点（便于 `do (io, tx, rx)` 自动重绑）。通道负载要求满足 `Unrestricted(A)`。mailbox 容量由运行时配置决定，不写在 `spawn` 签名里。队列满时 `actorSend` 阻塞。通道容量为 0 时会合，大于 0 时有界缓冲，满时发送阻塞。任一端点关闭后，`channelSend` 和 `channelRecv` 幂等地返回 `{ result = Closed, tx/rx, io }`。当前语义不承诺调度公平性、跨 actor 全局顺序、无死锁或消息必然送达。
 
 ## 运算符
 
